@@ -1,0 +1,71 @@
+# EXMO One
+
+Unified event management platform for EXMO.
+
+## Stack
+
+- Next.js App Router, React, TypeScript, Node.js
+- Supabase Auth and PostgreSQL
+- Vercel Hobby deployment target
+
+## Local setup
+
+1. Install Node.js 22.18+ and npm.
+2. Run `npm install`.
+3. Copy `.env.example` to `.env.local` and fill in the Supabase project URL and publishable key.
+4. Apply every file in `supabase/migrations/` in filename order, using the Supabase SQL editor or the Supabase CLI.
+5. Run `supabase/seed.sql` to create the EXMO ’27 edition, initial committees, and role definitions.
+6. Create the first user in Supabase Auth, then replace the example UUID in `supabase/bootstrap_admin.sql` with that user's Auth id and run the script. It grants the first Chairperson membership so the app can be administered. Run this one-time bootstrap only for a trusted administrator.
+7. Sign in as the Chairperson and use Organization to add units, members, and roles. Further users can be invited through Supabase Auth; their profile is created automatically.
+8. Configure Supabase Auth redirect URLs to include your local URL (`http://localhost:3000/**`) and deployed URL.
+9. Start with `npm run dev`.
+
+The sign-in page uses Supabase email/password authentication. Account creation is intentionally disabled. Dashboard metrics and activity are read from Postgres and reflect records visible to the signed-in user.
+
+Meeting reports are organized by committee or subcommittee. They capture a summary, discussion topics and decisions, attendance, assigned follow-up actions, and related Google Drive or Docs links. The meeting feature is added by `20261222050025_committee_meetings_reporting.sql` and requires the `meetings.manage` role permission to create or edit reports.
+
+## Governance and event preparation
+
+The coordination workspace includes requests between units, assigned approvals, risks/issues, weekly reports, department readiness, and references to the external budget system. EXMO One stores only external budget IDs, links, and status; it does not reproduce financial amounts or transactions.
+
+Event preparation includes exhibitor applications and readiness, programme sessions, a venue/zone directory, resource reservations, volunteer shifts and attendance, and sponsor deliverables. PostgreSQL enforces schedule/resource/volunteer conflicts. Contact data for exhibitors, volunteers, and sponsors is restricted by role and organizational-unit scope.
+
+Phase 4 adds live incident response, announcements, readiness, handovers, and emergency fallback. Phase 5 adds closeout reports, committee lessons, authorization-aware search/exports, a database health probe, and read-only event archival. Apply `20261222051841_phase2_governance.sql`, `20261222053711_phase3_event_preparation.sql`, `20261222060053_phase4_live_operations.sql`, and `20261222064510_phase5_closeout_search_archive.sql` after the foundation and meeting migrations, in filename order. Review and apply the SQL files in the hosted Supabase SQL Editor; no Docker is needed for the deployed Vercel/Supabase path.
+## Local test accounts
+
+These accounts are optional and only for a local Supabase database. The credentials are for development and must not be used on a hosted project. The local Supabase emulator uses Docker; running the Next.js app against hosted Supabase does not.
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Chairperson | `chair@exmo.test` | `ExmoLocalAdmin!2027` |
+| Marketing Committee Head | `head@exmo.test` | `ExmoLocalHead!2027` |
+| Committee Member | `member@exmo.test` | `ExmoLocalMember!2027` |
+
+Use the local Supabase URL and publishable key printed by `npx supabase start` in `.env.local`, then sign in at `http://localhost:3000/login`. These users are inserted by `supabase/seed_local_test_users.sql` after the base event seed.
+
+## Vercel deployment and hosted test users
+
+Vercel deploys the Next.js app; hosted Supabase stores its users and data. Local seed accounts are not deployed to Vercel and are not created in hosted Supabase. Do not use the shared local Chairperson password on a publicly reachable deployment.
+
+For a hosted smoke test, review and manually run `supabase/seed_hosted_test_users.sql` in the hosted project's SQL Editor after applying migrations and `seed.sql`. It creates the three test Auth accounts and role assignments shown above. If you ran an earlier version of that script and sign-in returns a 500, run `supabase/repair_hosted_test_auth.sql`. The script uses known shared passwords; run it only in a project intended for testing, and delete these accounts and their test records after testing. Set the hosted project's URL and publishable key in Vercel's environment variables and add the deployed URL to Supabase Auth redirect URLs.
+
+## Tests and scripts
+
+- `npm run dev` — local development server
+- `npm run lint` — ESLint
+- `npm run typecheck` — TypeScript checks
+- `npm run build` — production build
+
+Run `npm test` for Node built-in tests that cover CSV formula escaping and search input sanitization.
+
+The phase-specific pgTAP files are `supabase/tests/phase1_access_test.sql` through `supabase/tests/phase5_closeout_archive_test.sql`. Run them against a disposable test database after applying the migrations and seed. The SQL tests are authored but need a PostgreSQL runtime.
+
+After hosted verification, `supabase/cleanup_hosted_test_users.sql` removes only the three temporary Auth test users. It preserves the event seed and database schema; the transaction fails safely if other rows still reference those test profiles.
+
+Database policy tests use pgTAP with `npx supabase test db`; Docker Desktop is required only for the local Supabase stack. Hosted deployment does not use Docker: apply migrations to the hosted Supabase project through the SQL editor, then configure Vercel with that project's URL and publishable key.
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for decisions and the phased plan.
+
+## Hosting note
+
+Free Vercel and Supabase tiers are used for development/pilot hosting. Supabase Free may pause inactive projects, and Vercel Hobby scheduled functions are limited to once daily. Do not rely on this setup for guaranteed event-day availability without a production hosting review.

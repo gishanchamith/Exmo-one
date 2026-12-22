@@ -1,0 +1,38 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { ExternalLink, Link2 } from "lucide-react";
+import { createClient } from "@/lib/supabase/server";
+import { asRows } from "@/lib/supabase/relations";
+import { createBudgetReference, updateBudgetReference } from "@/app/coordination/actions";
+
+export const instant = false;
+const states = ["draft", "submitted", "pending", "approved", "rejected", "in_progress", "completed", "cancelled", "unknown"];
+
+export default async function BudgetPage() {
+  const supabase = await createClient();
+  if (!supabase) redirect("/login");
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) redirect("/login");
+  const { data: memberships } = await supabase.from("memberships").select("id,event_edition_id,organizational_unit_id,is_active,role_assignments(roles(permissions))").eq("user_id", user.id).eq("is_active", true);
+  const eventIds = [...new Set((memberships ?? []).map((item) => item.event_edition_id))];
+  const perms = (memberships ?? []).flatMap((item) => asRows(item.role_assignments).flatMap((assignment) => asRows(assignment.roles)).flatMap((role) => Array.isArray(role.permissions) ? role.permissions : []));
+  const canManage = perms.includes("budget.manage");
+  const empty = "00000000-0000-0000-0000-000000000000";
+  const [referenceResult, unitResult, requestResult] = await Promise.all([
+    supabase.from("budget_system_references").select("id,event_edition_id,organizational_unit_id,coordination_request_id,external_reference,external_url,status,status_note,last_synced_at,updated_at").order("updated_at", { ascending: false }).limit(200),
+    supabase.from("organizational_units").select("id,event_edition_id,name").in("event_edition_id", eventIds.length ? eventIds : [empty]).order("name"),
+    supabase.from("coordination_requests").select("id,event_edition_id,title,requesting_unit_id,receiving_unit_id").in("event_edition_id", eventIds.length ? eventIds : [empty]).order("created_at", { ascending: false }).limit(100),
+  ]);
+  const references = referenceResult.data ?? [];
+  const units = unitResult.data ?? [];
+  const requests = requestResult.data ?? [];
+  const unitNames = new Map(units.map((unit) => [unit.id, unit.name]));
+  const requestTitles = new Map(requests.map((request) => [request.id, request.title]));
+  const myUnitIds = new Set((memberships ?? []).map((item) => item.organizational_unit_id));
+
+  return <main className="min-h-screen bg-[#f5f7f8] px-5 py-8 sm:px-8"><div className="mx-auto max-w-6xl"><Link href="/" className="text-sm text-teal-800">← Dashboard</Link><div className="mt-4"><p className="text-sm text-slate-500">Coordination / External system adapter</p><h1 className="mt-1 text-2xl font-semibold">Budget references</h1><p className="mt-1 max-w-3xl text-sm leading-6 text-slate-500">Link an EXMO request to its record in the existing budget management system and track the external status. Financial amounts, balances, approvals, and transactions remain in that system.</p></div>
+    {referenceResult.error?.code === "42P01" && <div role="status" className="mt-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Apply the Phase 2 governance migration to enable budget references.</div>}
+    <div className="mt-6 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_350px]"><section className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">External references</h2>{references.length === 0 ? <p className="py-14 text-center text-sm text-slate-500">No budget system references are visible.</p> : <div className="mt-3 divide-y divide-slate-100">{references.map((item) => <article key={item.id} className="py-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs text-slate-500">{unitNames.get(item.organizational_unit_id) ?? "Organizational unit"} · {item.coordination_request_id ? requestTitles.get(item.coordination_request_id) ?? "Linked request" : "No linked request"}</p><h3 className="mt-1 font-semibold">{item.external_reference}</h3></div><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs capitalize">{item.status.replaceAll("_", " ")}</span></div>{item.status_note && <p className="mt-2 text-sm text-slate-600">{item.status_note}</p>}<div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-400">{item.external_url && <a href={item.external_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-teal-800"><ExternalLink size={13}/>Open budget system record</a>}<span>Updated {new Date(item.updated_at).toLocaleDateString()}</span>{item.last_synced_at && <span>Last automated sync {new Date(item.last_synced_at).toLocaleString()}</span>}</div>{canManage && <form action={updateBudgetReference} className="mt-3 flex gap-2"><input type="hidden" name="id" value={item.id}/><select name="status" defaultValue={item.status} className="h-9 rounded-lg border border-slate-300 bg-white px-2 text-xs">{states.map((state) => <option key={state} value={state}>{state.replaceAll("_", " ")}</option>)}</select><input name="note" defaultValue={item.status_note} maxLength={2000} placeholder="Status note" className="h-9 min-w-0 flex-1 rounded-lg border border-slate-300 px-3 text-xs"/><button className="rounded-lg border border-slate-300 px-3 text-xs">Update</button></form>}</article>)}</div>}</section>
+      <section className="rounded-xl border border-slate-200 bg-white p-5"><div className="flex items-center gap-2"><Link2 size={17} className="text-teal-800"/><h2 className="font-semibold">Add external reference</h2></div>{!canManage ? <p className="mt-3 text-sm text-slate-500">A budget manager can link and update external records.</p> : <form action={createBudgetReference} className="mt-4 space-y-3"><label className="block text-xs font-medium">Unit<select required name="unitId" className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm">{units.filter((unit) => myUnitIds.has(unit.id)).map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}</select></label><label className="block text-xs font-medium">Related EXMO request<select name="requestId" className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm"><option value="">No linked request</option>{requests.map((request) => <option key={request.id} value={request.id}>{request.title}</option>)}</select></label><label className="block text-xs font-medium">External reference / tracking ID<input name="reference" required minLength={2} maxLength={160} className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm" placeholder="ID from the budget system"/></label><label className="block text-xs font-medium">External record URL (HTTPS)<input name="url" type="url" placeholder="https://budget.example/requests/…" className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm"/></label><label className="block text-xs font-medium">Status<select name="status" className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm">{states.map((state) => <option key={state} value={state}>{state.replaceAll("_", " ")}</option>)}</select></label><label className="block text-xs font-medium">Status note<textarea name="note" maxLength={2000} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"/></label><button className="h-10 w-full rounded-lg bg-[#0c3544] text-sm font-medium text-white">Save reference</button><p className="text-[11px] leading-5 text-slate-400">Do not enter financial figures here. Store only the external record ID, link, and status.</p></form>}</section>
+    </div></div></main>;
+}

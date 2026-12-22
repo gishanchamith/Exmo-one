@@ -1,0 +1,41 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { CheckCircle2, CircleDashed, ClipboardList } from "lucide-react";
+import { createClient } from "@/lib/supabase/server";
+import { asRows } from "@/lib/supabase/relations";
+import { completeTask, createTask, reviewTask, startTask, submitTaskForReview } from "./actions";
+
+export const instant = false;
+
+export default async function TasksPage() {
+  const supabase = await createClient();
+  if (!supabase) redirect("/login");
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) redirect("/login");
+
+  const { data: memberships } = await supabase.from("memberships").select("organizational_unit_id").eq("user_id", user.id).eq("is_active", true);
+  const memberUnitIds = (memberships ?? []).map((membership) => membership.organizational_unit_id);
+  const safeUnitIds = memberUnitIds.length ? memberUnitIds : ["00000000-0000-0000-0000-000000000000"];
+  const [unitsResult, tasksResult, projectsResult, reviewersResult] = await Promise.all([
+    supabase.from("organizational_units").select("id,name,event_edition_id").in("id", safeUnitIds).order("name"),
+    supabase.from("tasks").select("id,title,description,status,priority,due_on,owner_id,reviewer_id,organizational_unit_id,requires_review,created_at").order("created_at", { ascending: false }).limit(100),
+    supabase.from("projects").select("id,name,owner_unit_id").order("name"),
+    supabase.from("memberships").select("user_id,organizational_unit_id,role_assignments(roles(permissions))").in("organizational_unit_id", safeUnitIds).eq("is_active",true),
+  ]);
+  const tasks = tasksResult.data ?? [];
+  const units = unitsResult.data ?? [];
+  const unitNames = new Map(units.map((unit) => [unit.id, unit.name]));
+  const projects = (projectsResult.data ?? []).filter((project)=>memberUnitIds.includes(project.owner_unit_id));
+  const reviewers = [...new Set((reviewersResult.data ?? []).map((membership)=>membership.user_id))];
+  const myPermissions=(reviewersResult.data??[]).filter(membership=>membership.user_id===user.id).flatMap(membership=>asRows(membership.role_assignments).flatMap(assignment=>asRows(assignment.roles))).flatMap(role=>Array.isArray(role.permissions)?role.permissions:[]);
+  const canManageTasks=myPermissions.includes("tasks.manage");
+
+  return <main className="min-h-screen bg-[#f5f7f8] px-5 py-8 sm:px-8"><div className="mx-auto max-w-6xl">
+    <Link href="/" className="text-sm text-teal-800">← Dashboard</Link>
+    <div className="mt-4 flex flex-wrap items-end justify-between gap-4"><div><p className="text-sm text-slate-500">Management / Work allocation</p><h1 className="mt-1 text-2xl font-semibold">Tasks</h1><p className="mt-1 text-sm text-slate-500">Tasks visible to your event memberships.</p></div><span className="rounded-full bg-white px-3 py-1.5 text-sm text-slate-600">{tasks.length} shown</span></div>
+    <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <section className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">Task list</h2>{tasks.length===0?<div className="grid justify-items-center py-16 text-center"><ClipboardList className="text-slate-300" size={30}/><p className="mt-3 text-sm font-medium">No tasks yet</p><p className="mt-1 text-xs text-slate-500">Create the first task for an organizational unit you belong to.</p></div>:<div className="mt-4 divide-y divide-slate-100">{tasks.map(task=><article key={task.id} className="flex flex-wrap items-center justify-between gap-3 py-4"><div className="flex min-w-0 items-start gap-3"><span className="mt-0.5 text-slate-400">{task.status==="completed"?<CheckCircle2 size={18}/>:<CircleDashed size={18}/>}</span><div><p className="font-medium text-slate-900">{task.title}</p><p className="mt-1 text-xs text-slate-500">{unitNames.get(task.organizational_unit_id)??"Organizational unit"} · {task.priority} priority {task.due_on?`· Due ${task.due_on}`:""}</p>{task.description&&<p className="mt-1 max-w-xl text-sm text-slate-600">{task.description}</p>}</div></div><div className="flex flex-wrap items-center gap-3"><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs capitalize text-slate-600">{task.status.replaceAll("_"," ")}</span>{task.owner_id===user.id&&task.status==="assigned"&&<form action={startTask}><input type="hidden" name="taskId" value={task.id}/><button className="text-xs font-semibold text-teal-800">Start</button></form>}{task.owner_id===user.id&&!task.requires_review&&["assigned","in_progress","changes_requested"].includes(task.status)&&<form action={completeTask}><input type="hidden" name="taskId" value={task.id}/><button className="text-xs font-semibold text-teal-800">Complete</button></form>}{task.owner_id===user.id&&task.requires_review&&task.status==="in_progress"&&<form action={submitTaskForReview}><input type="hidden" name="taskId" value={task.id}/><button className="text-xs font-semibold text-teal-800">Submit for review</button></form>}{task.reviewer_id===user.id&&task.status==="submitted_for_review"&&<><form action={reviewTask}><input type="hidden" name="taskId" value={task.id}/><input type="hidden" name="decision" value="approved"/><button className="text-xs font-semibold text-teal-800">Approve</button></form><form action={reviewTask}><input type="hidden" name="taskId" value={task.id}/><input type="hidden" name="decision" value="changes_requested"/><button className="text-xs font-semibold text-orange-700">Request changes</button></form></>}</div></article>)}</div>}</section>
+      <section className="h-fit rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">Create task</h2><p className="mt-1 text-xs leading-5 text-slate-500">Task creation requires a task management role.</p>{units.length===0?<p className="mt-5 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">You need an active event membership before creating tasks.</p>:!canManageTasks?<p className="mt-5 text-sm text-slate-500">A task management role is required for your unit.</p>:<form action={createTask} className="mt-4 space-y-3"><label className="block text-xs font-medium text-slate-700">Task title<input name="title" required minLength={3} maxLength={160} className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm"/></label><label className="block text-xs font-medium text-slate-700">Organizational unit<select name="unitId" required className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm">{units.map(unit=><option key={unit.id} value={unit.id}>{unit.name}</option>)}</select></label><label className="block text-xs font-medium text-slate-700">Project (optional)<select name="projectId" className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"><option value="">No project</option>{projects.map(project=><option key={project.id} value={project.id}>{project.name}</option>)}</select></label><label className="block text-xs font-medium text-slate-700">Description<textarea name="description" rows={3} maxLength={4000} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"/></label><div className="grid grid-cols-2 gap-3"><label className="block text-xs font-medium text-slate-700">Priority<select name="priority" className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm"><option>normal</option><option>low</option><option>high</option><option>critical</option></select></label><label className="block text-xs font-medium text-slate-700">Deadline<input type="date" name="dueOn" className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-2 text-sm"/></label></div><label className="flex items-center gap-2 text-xs font-medium text-slate-700"><input name="requiresReview" type="checkbox" className="accent-teal-800"/> Requires review</label><label className="block text-xs font-medium text-slate-700">Reviewer<select name="reviewerId" className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm"><option value="">No reviewer</option>{reviewers.map(id=><option key={id} value={id}>Member {id.slice(0,8)}…</option>)}</select></label><button className="h-10 w-full rounded-lg bg-[#0c3544] text-sm font-medium text-white hover:bg-[#155064]">Create task</button></form>}</section>
+    </div>
+  </div></main>;
+}

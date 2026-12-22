@@ -1,0 +1,29 @@
+import { getEventPrepContext } from "@/app/event-prep/data";
+import { PrepPage } from "@/app/event-prep/components";
+import { createReadinessCheck, updateReadinessCheck } from "@/app/live-ops/actions";
+
+export const instant = false;
+
+export default async function ReadinessPage() {
+  const { supabase, eventIds, units, operationsUnitIds } = await getEventPrepContext();
+  const empty = "00000000-0000-0000-0000-000000000000";
+  const [checkResult, spaceResult] = await Promise.all([
+    supabase.from("event_readiness_checks").select("id,event_edition_id,organizational_unit_id,venue_space_id,category,title,status,due_at,notes").in("event_edition_id", eventIds.length ? eventIds : [empty]).order("due_at", { ascending: true }),
+    supabase.from("event_spaces").select("id,event_edition_id,name").in("event_edition_id", eventIds.length ? eventIds : [empty]).eq("is_active", true),
+  ]);
+  const checks = checkResult.data ?? [];
+  const spaces = spaceResult.data ?? [];
+  const unitNames = new Map(units.map((unit) => [unit.id, unit.name]));
+  const spaceNames = new Map(spaces.map((space) => [space.id, space.name]));
+  const ready = checks.filter((check) => ["ready", "not_applicable"].includes(check.status)).length;
+  const blocked = checks.filter((check) => check.status === "blocked").length;
+  return <PrepPage title="Event readiness" description="Track venue, safety, technical, programme, exhibitor, volunteer, and communications checks before the event goes live.">
+    {checkResult.error?.code === "42P01" && <MigrationNotice/>}
+    <div className="mt-6 grid gap-4 sm:grid-cols-3"><Summary label="Ready" value={ready}/><Summary label="Still open" value={checks.length - ready - blocked}/><Summary label="Blocked" value={blocked}/></div>
+    <div className="mt-5 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]"><section className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">Go/no-go checklist</h2>{checks.length === 0 ? <p className="py-12 text-center text-sm text-slate-500">No readiness checks are recorded.</p> : <div className="mt-3 divide-y divide-slate-100">{checks.map((check) => <form action={updateReadinessCheck} key={check.id} className="grid gap-2 py-4 sm:grid-cols-[minmax(0,1fr)_150px_auto]"><input type="hidden" name="id" value={check.id}/><div><p className="text-sm font-semibold">{check.title}</p><p className="mt-1 text-xs capitalize text-slate-500">{check.category} · {unitNames.get(check.organizational_unit_id) ?? "Unit"} · {spaceNames.get(check.venue_space_id ?? "") ?? "Event-wide"}{check.due_at ? ` · Due ${new Date(check.due_at).toLocaleDateString()}` : ""}</p>{check.notes && <p className="mt-2 whitespace-pre-wrap text-xs text-slate-600">{check.notes}</p>}</div>{operationsUnitIds.includes(check.organizational_unit_id) ? <><select name="status" defaultValue={check.status} className="h-9 rounded-lg border border-slate-300 bg-white px-2 text-xs">{["not_started", "in_progress", "ready", "blocked", "not_applicable"].map((status) => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}</select><input type="hidden" name="notes" value={check.notes}/><button className="h-9 rounded-lg border border-slate-300 px-3 text-xs">Update</button></> : <span className="h-fit rounded-full bg-slate-100 px-2 py-1 text-center text-xs capitalize">{check.status.replaceAll("_", " ")}</span>}</form>)}</div>}</section>
+      <section className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">Add readiness check</h2>{operationsUnitIds.length === 0 ? <p className="mt-3 text-sm text-slate-500">An operations lead can add checks for the assigned unit.</p> : <form action={createReadinessCheck} className="mt-3 space-y-3"><label className="block text-xs font-medium">Unit<select name="unitId" className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs">{units.filter((unit) => operationsUnitIds.includes(unit.id)).map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}</select></label><label className="block text-xs font-medium">Category<select name="category" className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs">{["venue", "safety", "technical", "programme", "exhibitors", "volunteers", "communications", "other"].map((category) => <option key={category}>{category}</option>)}</select></label><label className="block text-xs font-medium">Check title<input name="title" required minLength={3} maxLength={180} className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs"/></label><label className="block text-xs font-medium">Venue or zone<select name="spaceId" className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs"><option value="">Event-wide</option>{spaces.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}</select></label><label className="block text-xs font-medium">Due date<input name="dueAt" type="date" className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-2 text-xs"/></label><label className="block text-xs font-medium">Notes<textarea name="notes" maxLength={3000} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"/></label><button className="h-9 w-full rounded-lg bg-[#0c3544] text-xs font-medium text-white">Add check</button></form>}</section></div>
+  </PrepPage>;
+}
+
+function Summary({ label, value }: { label: string; value: number }) { return <article className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-xs text-slate-500">{label}</p><p className="mt-2 text-2xl font-semibold">{value}</p></article>; }
+function MigrationNotice() { return <div role="status" className="mt-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Apply the Phase 4 migration in Supabase to enable readiness checks.</div>; }
