@@ -1,0 +1,6 @@
+[build.environment]
+  # Supabase's project URL and publishable key are public by design, and Next.js
+  # inlines NEXT_PUBLIC_ values into the bundle, so secrets scanning must skip them.
+  # SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY hold the same values under other names.
+  # Never add SUPABASE_SECRET_KEY or SUPABASE_SERVICE_ROLE_KEY here.
+  SECRETS_SCAN_OMIT_KEYS = "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,NEXT_PUBLIC_SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,SUPABASE_URL"
