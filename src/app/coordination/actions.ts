@@ -32,7 +32,8 @@ export async function createCoordinationRequest(formData: FormData) {
   ]);
   if (!requesting.data || requesting.data.event_edition_id !== receiving.data?.event_edition_id) throw new Error("Both units must belong to the same event edition.");
   const { data: owner } = await supabase.from("memberships").select("id").eq("user_id", user.id)
-    .eq("organizational_unit_id", input.data.requestingUnitId).eq("is_active", true).limit(1).maybeSingle();
+    .eq("organizational_unit_id", input.data.requestingUnitId).eq("is_active", true)
+    .or(`ends_at.is.null,ends_at.gt.${new Date().toISOString()}`).limit(1).maybeSingle();
   const { error } = await supabase.from("coordination_requests").insert({
     event_edition_id: requesting.data.event_edition_id,
     requesting_unit_id: input.data.requestingUnitId,
@@ -50,16 +51,17 @@ export async function createCoordinationRequest(formData: FormData) {
 
 export async function updateCoordinationRequestStatus(formData: FormData) {
   const input = z.object({ requestId: z.string().uuid(), status: z.enum([
-    "acknowledged", "clarification_required", "accepted", "assigned", "in_progress",
+    "submitted", "acknowledged", "clarification_required", "accepted", "assigned", "in_progress",
     "submitted_for_acceptance", "completed", "rejected", "cancelled", "escalated",
   ]) }).safeParse({ requestId: formData.get("requestId"), status: formData.get("status") });
   if (!input.success) throw new Error("Choose a valid request status.");
   const { supabase } = await session();
-  const { error } = await supabase.from("coordination_requests").update({ status: input.data.status, updated_at: new Date().toISOString() }).eq("id", input.data.requestId);
-  if (error) throw new Error("That request status change is not allowed for your role or the current workflow state.");
+  const { data: saved, error } = await supabase.from("coordination_requests").update({ status: input.data.status, updated_at: new Date().toISOString() }).eq("id", input.data.requestId).select("id").maybeSingle();
+  if (error || !saved) throw new Error("That request status change is not allowed for your role or the current workflow state.");
   revalidatePath("/requests");
   revalidatePath(`/requests/${input.data.requestId}`);
   revalidatePath("/departments");
+  revalidatePath("/projects");
 }
 
 export async function addRequestComment(formData: FormData) {
@@ -87,8 +89,8 @@ export async function decideRequestApproval(formData: FormData) {
     .safeParse({ approvalId: formData.get("approvalId"), requestId: formData.get("requestId"), status: formData.get("status"), rationale: formData.get("rationale") ?? "" });
   if (!input.success) throw new Error("Choose a decision and enter its rationale.");
   const { supabase, user } = await session();
-  const { error } = await supabase.from("request_approvals").update({ status: input.data.status, rationale: input.data.rationale, decided_by: user.id, decided_at: new Date().toISOString() }).eq("id", input.data.approvalId).eq("request_id", input.data.requestId);
-  if (error) throw new Error("Approval decision could not be saved. Confirm you are the assigned approver.");
+  const { data: saved, error } = await supabase.from("request_approvals").update({ status: input.data.status, rationale: input.data.rationale, decided_by: user.id, decided_at: new Date().toISOString() }).eq("id", input.data.approvalId).eq("request_id", input.data.requestId).eq("status","pending").select("id").maybeSingle();
+  if (error || !saved) throw new Error("Approval decision could not be saved. Confirm you are the assigned approver.");
   revalidatePath(`/requests/${input.data.requestId}`);
 }
 
@@ -109,10 +111,13 @@ export async function createRiskIssue(formData: FormData) {
   const { supabase, user } = await session();
   const { data: unit } = await supabase.from("organizational_units").select("event_edition_id").eq("id", input.data.unitId).maybeSingle();
   if (!unit) throw new Error("You do not have access to that unit.");
+  const probability = input.data.recordType === "issue" ? 5 : input.data.probability;
+  const score = probability * input.data.impact;
+  const severity = score >= 20 ? "critical" : score >= 12 ? "high" : score >= 5 ? "medium" : "low";
   const { error } = await supabase.from("risks_and_issues").insert({
     event_edition_id: unit.event_edition_id, organizational_unit_id: input.data.unitId, record_type: input.data.recordType,
     title: input.data.title, description: input.data.description, category: input.data.category,
-    probability: input.data.probability, impact: input.data.impact, severity: input.data.severity,
+    probability, impact: input.data.impact, severity,
     visibility: input.data.visibility, mitigation_plan: input.data.mitigation, contingency_plan: input.data.contingency,
     due_on: input.data.dueOn || null, reported_by: user.id,
   });
@@ -127,29 +132,53 @@ export async function updateRiskIssueStatus(formData: FormData) {
     .safeParse({ id: formData.get("id"), status: formData.get("status") });
   if (!input.success) throw new Error("Choose a valid risk status.");
   const { supabase } = await session();
-  const { error } = await supabase.from("risks_and_issues").update({ status: input.data.status, resolved_at: ["resolved", "closed"].includes(input.data.status) ? new Date().toISOString() : null, updated_at: new Date().toISOString() }).eq("id", input.data.id);
-  if (error) throw new Error("Risk status could not be updated.");
+  const { data: saved, error } = await supabase.from("risks_and_issues").update({ status: input.data.status, resolved_at: ["resolved", "closed"].includes(input.data.status) ? new Date().toISOString() : null, updated_at: new Date().toISOString() }).eq("id", input.data.id).select("id").maybeSingle();
+  if (error || !saved) throw new Error("Risk status could not be updated.");
   revalidatePath("/risks");
   revalidatePath("/departments");
 }
 
-export async function createWeeklyReport(formData: FormData) {
+type DraftSaveResult = { ok: true; id: string } | { ok: false; message: string; existingId?: string };
+
+export async function createWeeklyReport(formData: FormData): Promise<DraftSaveResult> {
   const input = z.object({ unitId: z.string().uuid(), periodStart: z.iso.date(), periodEnd: z.iso.date(), summary: z.string().trim().max(10000).default(""), completed: z.string().trim().max(6000).default(""), blockers: z.string().trim().max(6000).default(""), decisions: z.string().trim().max(6000).default(""), priorities: z.string().trim().max(6000).default("") })
     .safeParse({ unitId: formData.get("unitId"), periodStart: formData.get("periodStart"), periodEnd: formData.get("periodEnd"), summary: formData.get("summary") ?? "", completed: formData.get("completed") ?? "", blockers: formData.get("blockers") ?? "", decisions: formData.get("decisions") ?? "", priorities: formData.get("priorities") ?? "" });
-  if (!input.success || input.data.periodEnd < input.data.periodStart) throw new Error("Check the report period and try again.");
-  const { supabase, user } = await session();
-  const { data: membership } = await supabase.from("memberships").select("id,event_edition_id").eq("organizational_unit_id", input.data.unitId).eq("user_id", user.id).eq("is_active", true).limit(1).maybeSingle();
-  if (!membership) throw new Error("An active membership in the reporting unit is required.");
-  const { error } = await supabase.from("weekly_reports").insert({
+  if (!input.success) return { ok: false, message: "Check the reporting unit, dates, and field lengths." };
+  if (input.data.periodEnd < input.data.periodStart) return { ok: false, message: "The end date must be on or after the start date." };
+  const supabase = await createClient();
+  if (!supabase) return { ok: false, message: "The database connection is unavailable. Please contact your administrator." };
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { ok: false, message: "Sign in again in another tab, then retry this draft." };
+  const { data: membership, error: membershipError } = await supabase.from("memberships")
+    .select("id,event_edition_id")
+    .eq("organizational_unit_id", input.data.unitId).eq("user_id", user.id)
+    .eq("is_active", true).or(`ends_at.is.null,ends_at.gt.${new Date().toISOString()}`)
+    .limit(1).maybeSingle();
+  if (membershipError) return { ok: false, message: "Could not check your membership. Please retry." };
+  if (!membership) return { ok: false, message: "You need an active membership in the selected reporting unit." };
+  const { data: report, error } = await supabase.from("weekly_reports").insert({
     event_edition_id: membership.event_edition_id, organizational_unit_id: input.data.unitId,
     period_start: input.data.periodStart, period_end: input.data.periodEnd,
     summary: input.data.summary, completed_this_week: input.data.completed, blockers: input.data.blockers,
     decisions_needed: input.data.decisions, priorities_next_week: input.data.priorities,
     submitted_by_membership_id: membership.id,
-  });
-  if (error) throw new Error("Weekly report could not be saved. Check report permission and whether this period already exists.");
+  }).select("id").single();
+  if (error?.code === "23505") {
+    const { data: existing } = await supabase.from("weekly_reports").select("id")
+      .eq("organizational_unit_id", input.data.unitId).eq("period_start", input.data.periodStart)
+      .eq("period_end", input.data.periodEnd).maybeSingle();
+    return { ok: false, message: "This unit already has a report for those dates.", existingId: existing?.id };
+  }
+  if (error?.code === "42501") return { ok: false, message: "Your account cannot create reports for this unit." };
+  if (error?.code === "55000") return { ok: false, message: "This event is archived. Its reports are read only." };
+  if (error || !report) {
+    const reference = crypto.randomUUID();
+    console.error("Weekly report insert failed", { reference, code: error?.code });
+    return { ok: false, message: `Could not confirm the save. Retry, or give your administrator reference ${reference}.` };
+  }
   revalidatePath("/reports");
   revalidatePath("/departments");
+  return { ok: true, id: report.id };
 }
 
 export async function submitWeeklyReport(formData: FormData) {
@@ -176,9 +205,10 @@ export async function submitWeeklyReport(formData: FormData) {
     requests: { outgoing_open: outgoingRequests.count ?? 0, incoming_open: incomingRequests.count ?? 0 },
   };
   if ([total, completed, inProgress, blocked, overdue, openRisks, outgoingRequests, incomingRequests].some((result) => result.error)) throw new Error("Could not create the report snapshot. Check that Phase 2 migrations are applied.");
-  const { error } = await supabase.from("weekly_reports").update({ status: "submitted", submitted_at: new Date().toISOString(), metric_snapshot: metricSnapshot, updated_at: new Date().toISOString() }).eq("id", report.id);
-  if (error) throw new Error("Report submission failed. Check your report permission.");
+  const { data: updated, error } = await supabase.from("weekly_reports").update({ status: "submitted", submitted_at: new Date().toISOString(), metric_snapshot: metricSnapshot, updated_at: new Date().toISOString() }).eq("id", report.id).select("id").maybeSingle();
+  if (error || !updated) throw new Error("Report submission failed. Check your report permission.");
   revalidatePath("/reports");
+  revalidatePath(`/reports/${report.id}`);
   revalidatePath("/departments");
 }
 
@@ -190,36 +220,18 @@ export async function updateWeeklyReportDraft(formData: FormData) {
   }).safeParse({ id: formData.get("id"), summary: formData.get("summary") ?? "", completed: formData.get("completed") ?? "", blockers: formData.get("blockers") ?? "", decisions: formData.get("decisions") ?? "", priorities: formData.get("priorities") ?? "" });
   if (!input.success) throw new Error("Check the report fields and try again.");
   const { supabase } = await session();
-  const { error } = await supabase.from("weekly_reports").update({ summary: input.data.summary, completed_this_week: input.data.completed, blockers: input.data.blockers, decisions_needed: input.data.decisions, priorities_next_week: input.data.priorities, updated_at: new Date().toISOString() }).eq("id", input.data.id).eq("status", "draft");
-  if (error) throw new Error("Draft report could not be updated.");
+  const { data: updated, error } = await supabase.from("weekly_reports").update({ summary: input.data.summary, completed_this_week: input.data.completed, blockers: input.data.blockers, decisions_needed: input.data.decisions, priorities_next_week: input.data.priorities, updated_at: new Date().toISOString() }).eq("id", input.data.id).eq("status", "draft").select("id").maybeSingle();
+  if (error || !updated) throw new Error("Draft report could not be updated. Check that you are its author or an authorized unit reviewer.");
   revalidatePath("/reports");
+  revalidatePath(`/reports/${input.data.id}`);
 }
 
 export async function reviewWeeklyReport(formData: FormData) {
   const input = z.object({ id: z.string().uuid(), note: z.string().trim().max(3000).default("") }).safeParse({ id: formData.get("id"), note: formData.get("note") ?? "" });
   if (!input.success) throw new Error("Invalid review.");
   const { supabase, user } = await session();
-  const { error } = await supabase.from("weekly_reports").update({ status: "reviewed", reviewed_by: user.id, reviewed_at: new Date().toISOString(), review_note: input.data.note, updated_at: new Date().toISOString() }).eq("id", input.data.id).eq("status", "submitted");
-  if (error) throw new Error("Report review could not be saved.");
+  const { data: updated, error } = await supabase.from("weekly_reports").update({ status: "reviewed", reviewed_by: user.id, reviewed_at: new Date().toISOString(), review_note: input.data.note, updated_at: new Date().toISOString() }).eq("id", input.data.id).eq("status", "submitted").select("id").maybeSingle();
+  if (error || !updated) throw new Error("Report review could not be saved. Check that you review this unit or are an executive reviewer.");
   revalidatePath("/reports");
-}
-
-export async function createBudgetReference(formData: FormData) {
-  const input = z.object({ unitId: z.string().uuid(), requestId: z.union([z.string().uuid(), z.literal("")]).default(""), reference: z.string().trim().min(2).max(160), url: z.union([z.string().url().max(2000), z.literal("")]).default(""), status: z.enum(["draft", "submitted", "pending", "approved", "rejected", "in_progress", "completed", "cancelled", "unknown"]), note: z.string().trim().max(2000).default("") }).safeParse({ unitId: formData.get("unitId"), requestId: formData.get("requestId") ?? "", reference: formData.get("reference"), url: formData.get("url") ?? "", status: formData.get("status") || "pending", note: formData.get("note") ?? "" });
-  if (!input.success || (input.data.url !== "" && !input.data.url.startsWith("https://"))) throw new Error("Check the external budget reference details. Record links must use HTTPS.");
-  const { supabase, user } = await session();
-  const { data: unit } = await supabase.from("organizational_units").select("event_edition_id").eq("id", input.data.unitId).maybeSingle();
-  if (!unit) throw new Error("Unit is unavailable.");
-  const { error } = await supabase.from("budget_system_references").insert({ event_edition_id: unit.event_edition_id, organizational_unit_id: input.data.unitId, coordination_request_id: input.data.requestId || null, external_reference: input.data.reference, external_url: input.data.url || null, status: input.data.status, status_note: input.data.note, created_by: user.id });
-  if (error) throw new Error("External budget reference could not be saved. Check budget integration permission.");
-  revalidatePath("/budget");
-}
-
-export async function updateBudgetReference(formData: FormData) {
-  const input = z.object({ id: z.string().uuid(), status: z.enum(["draft", "submitted", "pending", "approved", "rejected", "in_progress", "completed", "cancelled", "unknown"]), note: z.string().trim().max(2000).default("") }).safeParse({ id: formData.get("id"), status: formData.get("status"), note: formData.get("note") ?? "" });
-  if (!input.success) throw new Error("Check the budget status.");
-  const { supabase } = await session();
-  const { error } = await supabase.from("budget_system_references").update({ status: input.data.status, status_note: input.data.note, updated_at: new Date().toISOString() }).eq("id", input.data.id);
-  if (error) throw new Error("Budget reference status could not be updated.");
-  revalidatePath("/budget");
+  revalidatePath(`/reports/${input.data.id}`);
 }

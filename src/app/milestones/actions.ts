@@ -5,16 +5,16 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 
 const milestoneInput = z.object({
-  projectId: z.string().uuid(),
+  unitId: z.string().uuid(),
   name: z.string().trim().min(3).max(180),
   description: z.string().trim().max(4000).default(""),
-  dueOn: z.string().optional(),
+  dueOn: z.iso.date().optional(),
   weight: z.coerce.number().min(0.01).max(999.99),
 });
 
 export async function createMilestone(formData: FormData) {
   const parsed = milestoneInput.safeParse({
-    projectId: formData.get("projectId"), name: formData.get("name"),
+    unitId: formData.get("unitId"), name: formData.get("name"),
     description: formData.get("description") ?? "", dueOn: formData.get("dueOn") || undefined,
     weight: formData.get("weight") || "1",
   });
@@ -23,17 +23,17 @@ export async function createMilestone(formData: FormData) {
   if (!supabase) throw new Error("Supabase is not configured.");
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error("Sign in is required.");
-  const { data: project } = await supabase.from("projects").select("id,event_edition_id").eq("id", parsed.data.projectId).maybeSingle();
-  if (!project) throw new Error("You do not have access to that project.");
+  const { data: unit } = await supabase.from("organizational_units").select("id,event_edition_id").eq("id", parsed.data.unitId).eq("is_active",true).maybeSingle();
+  if (!unit) throw new Error("You do not have access to that committee.");
   const { error } = await supabase.from("milestones").insert({
-    event_edition_id: project.event_edition_id,
-    project_id: project.id,
+    event_edition_id: unit.event_edition_id,
+    organizational_unit_id: unit.id,
     name: parsed.data.name,
     description: parsed.data.description,
     due_on: parsed.data.dueOn || null,
     weight: parsed.data.weight,
   });
-  if (error) throw new Error("Milestone could not be saved. A project management role may be required.");
+  if (error) throw new Error("Milestone could not be saved. Check committee management permission.");
   revalidatePath("/milestones");
   revalidatePath("/projects");
   revalidatePath("/");
@@ -49,8 +49,8 @@ export async function toggleMilestone(formData: FormData) {
   const { data: milestone } = await supabase.from("milestones").select("id,completed_at").eq("id", milestoneId.data).maybeSingle();
   if (!milestone) throw new Error("Milestone was not found.");
   const completedAt = milestone.completed_at ? null : new Date().toISOString();
-  const { error } = await supabase.from("milestones").update({ completed_at: completedAt }).eq("id", milestone.id);
-  if (error) throw new Error("Milestone could not be updated. Project management permission may be required.");
+  const { data: saved, error } = await supabase.from("milestones").update({ completed_at: completedAt }).eq("id", milestone.id).select("id").maybeSingle();
+  if (error || !saved) throw new Error("Milestone could not be updated. Committee management permission may be required.");
   revalidatePath("/milestones");
   revalidatePath("/projects");
   revalidatePath("/");

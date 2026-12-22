@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
-select plan(20);
+select plan(19);
 
 -- The standard seed creates the event and base roles. All test identities and records roll back.
 insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
@@ -72,13 +72,6 @@ insert into public.meeting_discussion_items (meeting_id,topic,discussion,decisio
 select id,'Promotion plan','Discussed event promotion dates.','Publish the first announcement next week.'
 from public.committee_meetings where title='Marketing Committee Weekly Meeting';
 select is((select count(*)::int from public.meeting_discussion_items where topic='Promotion plan'),1,'meeting discussion and decision can be recorded');
-insert into public.meeting_attendance (meeting_id,membership_id,attendance_status)
-select meeting.id,membership.id,'present'
-from public.committee_meetings meeting
-join public.memberships membership on membership.user_id='33333333-3333-4333-8333-333333333333'
-  and membership.organizational_unit_id=meeting.organizational_unit_id
-where meeting.title='Marketing Committee Weekly Meeting';
-select is((select count(*)::int from public.meeting_attendance),1,'unit member attendance can be recorded');
 insert into public.meeting_action_items (meeting_id,title,assigned_membership_id,due_on,created_by)
 select meeting.id,'Prepare the promotion schedule',membership.id,current_date+7,'11111111-1111-4111-8111-111111111111'
 from public.committee_meetings meeting

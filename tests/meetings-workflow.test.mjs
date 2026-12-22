@@ -17,35 +17,73 @@ test("meeting history supports focused follow-up", () => {
   assert.match(read("src/app/meetings/page.tsx"), /\.range\(\(page - 1\) \* pageSize, \(page \* pageSize\)\)/);
 });
 
-test("meeting reports provide scoped editing and roster attendance", () => {
+test("meeting reports provide scoped editing and creator/editor audit details without attendance", () => {
   const detail = read("src/app/meetings/[id]/page.tsx");
   const actions = read("src/app/meetings/actions.ts");
   assert.match(detail, /scopeUnitIds\.has\(membership\.organizational_unit_id\)/);
   assert.match(detail, /get_member_directory/);
   assert.match(detail, /Report readiness/);
-  assert.match(detail, /Save attendance roster/);
   assert.match(detail, /updateMeetingDetails/);
-  assert.match(actions, /attendanceStatus:/);
-  assert.match(actions, /upsert\(records, \{ onConflict: "meeting_id,membership_id" \}\)/);
+  assert.match(detail, /Created by/);
+  assert.match(detail, /Last edited by/);
+  assert.doesNotMatch(detail, /meeting_attendance|Attendance sheet|attendance roster/i);
+  assert.doesNotMatch(actions, /attendanceStatus|recordAttendance|meeting_attendance/i);
   assert.match(actions, /redirect\(meetingPath\(meeting\.id\)\)/);
 });
 
-test("meeting RLS exposes descendant reports to unit leads and preserves sibling scope", () => {
-  const migration = read("supabase/migrations/20261222155306_exmo_meeting_workflow_improvements.sql");
+test("meeting location and Calendar link stay optional while the summary is prominent", () => {
+  const createPage = read("src/app/meetings/page.tsx");
+  const createDialog = read("src/app/meetings/create-meeting-dialog.tsx");
+  const detail = read("src/app/meetings/[id]/page.tsx");
+  const summaryContent = read("src/app/meetings/meeting-summary-content.tsx");
+  const summaryReader = read("src/app/meetings/meeting-summary-reader.tsx");
+  const actions = read("src/app/meetings/actions.ts");
+  const summaryPosition = detail.indexOf('aria-labelledby="meeting-summary-heading"');
+  const readinessPosition = detail.indexOf("Report readiness");
+  assert.match(createPage, /CreateMeetingDialog/);
+  assert.match(createDialog, /Create meeting/);
+  assert.match(createDialog, /Location or call link <span[^>]*>Optional<\/span>/);
+  assert.match(createDialog, /Google Calendar event URL <span[^>]*>Optional<\/span>/);
+  assert.match(createDialog, /rows=\{8\}/);
+  assert.ok(summaryPosition >= 0 && summaryPosition < readinessPosition);
+  assert.match(detail, /rows=\{14\}/);
+  assert.match(detail, /max-w-7xl/);
+  assert.match(detail, /MeetingSummaryContent/);
+  assert.match(detail, /MeetingSummaryReader/);
+  assert.match(detail, /Location or call link <span[^>]*>Optional<\/span>/);
+  assert.match(detail, /Google Calendar event <span[^>]*>Optional<\/span>/);
+  assert.match(summaryContent, /kind: "heading"/);
+  assert.match(summaryContent, /text-xl/);
+  assert.match(summaryContent, /list-decimal/);
+  assert.match(summaryContent, /font-semibold text-slate-950/);
+  assert.match(summaryReader, /Focus summary/);
+  assert.match(summaryReader, /showModal\(\)/);
+  assert.match(actions, /location: z\.string\(\)\.trim\(\)\.max\(240\)\.default\(""\)/);
+  assert.match(actions, /calendarEventUrl: z\.string\(\)\.trim\(\)\.max\(2000\)\.default\(""\)/);
+});
+
+test("meeting RLS exposes every report to signed-in accounts and keeps attendance inaccessible", () => {
+  const migration = read("supabase/migrations/20261222200000_meeting_visibility_and_audit.sql");
   const testSql = read("supabase/tests/phase12_meeting_scope_test.sql");
   for (const policy of [
-    "unit members read committee meetings",
-    "unit members read meeting discussion",
-    "unit members read meeting attendance",
-    "unit members read meeting actions",
-    "unit members read meeting drive links",
+    "all signed-in users read committee meetings",
+    "all signed-in users read meeting discussion",
+    "all signed-in users read meeting actions",
+    "all signed-in users read meeting drive links",
   ]) {
-    assert.ok(migration.includes(`drop policy if exists "${policy}"`), `${policy} is replaced safely`);
     assert.ok(migration.includes(`create policy "${policy}"`), `${policy} is recreated`);
   }
-  assert.match(migration, /has_unit_permission\(meeting\.organizational_unit_id, 'meetings\.manage'\)/);
+  assert.match(migration, /for select to authenticated using \(\(select auth\.uid\(\)\) is not null\)/);
+  assert.match(migration, /revoke all on table public\.meeting_attendance from public, anon, authenticated/);
+  assert.match(migration, /get_committee_meeting_audit/);
+  assert.match(migration, /new\.updated_by := \(select auth\.uid\(\)\)/);
   assert.match(testSql, /committee head can read a descendant subcommittee meeting/);
-  assert.match(testSql, /subcommittee member cannot read a different committee meeting/);
+  assert.match(testSql, /subcommittee member can read a different committee meeting/);
+  assert.match(testSql, /signed-in account without committee membership can read a meeting/);
+  const accessTest = read("supabase/tests/phase15_meeting_visibility_audit_test.sql");
+  assert.match(accessTest, /attendance records are no longer available/);
+  assert.match(accessTest, /committee head can read the Executive Committee meeting/);
+  assert.match(accessTest, /assistant committee head can read Executive Committee meeting details/);
 });
 
 test("Supabase SQL test files install pgTAP and expose its schema", () => {

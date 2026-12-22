@@ -1,9 +1,11 @@
 ﻿import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { ArrowLeft, CalendarDays, CheckCircle2, CircleDashed, ExternalLink, FileText, MapPin, Users } from "lucide-react";
+import { ArrowLeft, CalendarDays, CheckCircle2, CircleDashed, ExternalLink, MapPin } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { asRows } from "@/lib/supabase/relations";
-import { addDiscussionItem, addMeetingActionItem, addMeetingDriveLink, recordAttendance, updateMeetingActionStatus, updateMeetingCalendarLink, updateMeetingDetails, updateMeetingSummary } from "../actions";
+import { MeetingSummaryContent } from "../meeting-summary-content";
+import { MeetingSummaryReader } from "../meeting-summary-reader";
+import { addDiscussionItem, addMeetingActionItem, addMeetingDriveLink, updateMeetingActionStatus, updateMeetingCalendarLink, updateMeetingDetails, updateMeetingSummary } from "../actions";
 
 export const instant = false;
 
@@ -17,16 +19,18 @@ export default async function MeetingReportPage({ params }: PageProps<"/meetings
     .select("id,event_edition_id,organizational_unit_id,title,meeting_type,meeting_at,meeting_timezone,location,summary")
     .eq("id", id).maybeSingle();
   if (!baseMeeting) notFound();
-  const calendarLinkResult = await supabase.from("committee_meetings").select("google_calendar_event_url").eq("id", id).maybeSingle();
+  const [calendarLinkResult, auditResult] = await Promise.all([
+    supabase.from("committee_meetings").select("google_calendar_event_url").eq("id", id).maybeSingle(),
+    supabase.rpc("get_committee_meeting_audit", { meeting_ids: [id] }),
+  ]);
   const calendarLinksReady = !calendarLinkResult.error;
   const meeting = { ...baseMeeting, google_calendar_event_url: calendarLinkResult.data?.google_calendar_event_url ?? null };
+  const meetingAudit = auditResult.data?.[0];
 
-  const [unitResult, discussionResult, attendanceResult, actionResult, linkResult, ownMembershipResult, unitMembershipResult, eventUnitsResult, directoryResult] = await Promise.all([
+  const [unitResult, discussionResult, actionResult, linkResult, ownMembershipResult, unitMembershipResult, eventUnitsResult, directoryResult] = await Promise.all([
     supabase.from("organizational_units").select("name,unit_type").eq("id", meeting.organizational_unit_id).maybeSingle(),
     supabase.from("meeting_discussion_items").select("id,sort_order,topic,discussion,decision")
       .eq("meeting_id", id).order("sort_order").order("created_at"),
-    supabase.from("meeting_attendance").select("membership_id,attendance_status,notes")
-      .eq("meeting_id", id).order("attendance_status"),
     supabase.from("meeting_action_items").select("id,title,description,assigned_membership_id,due_on,status")
       .eq("meeting_id", id).order("created_at"),
     supabase.from("meeting_drive_links").select("id,title,link_type,url,notes,created_at")
@@ -39,7 +43,6 @@ export default async function MeetingReportPage({ params }: PageProps<"/meetings
     supabase.rpc("get_member_directory", { search_text: null }),
   ]);
   const discussions = discussionResult.data ?? [];
-  const attendance = attendanceResult.data ?? [];
   const actions = actionResult.data ?? [];
   const links = linkResult.data ?? [];
   const now = new Date().toISOString();
@@ -65,19 +68,46 @@ export default async function MeetingReportPage({ params }: PageProps<"/meetings
     .map((entry) => [entry.user_id, entry.full_name]));
   const membershipLabels = new Map(unitMemberships.map((membership) => [membership.id,
     [namesByUserId.get(membership.user_id), membership.title].filter(Boolean).join(" | ") || `Member ${membership.user_id.slice(0, 8)}`]));
-  const presentCount = attendance.filter((item) => item.attendance_status === "present" || item.attendance_status === "late").length;
-  const attendanceByMembership = new Map(attendance.map((item) => [item.membership_id, item]));
   const openActionCount = actions.filter((item) => item.status !== "done").length;
   const overdueActionCount = actions.filter((item) => item.status !== "done" && item.due_on && item.due_on < today).length;
+  const dateTimeFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: meeting.meeting_timezone });
+  const createdAtLabel = meetingAudit?.created_at ? dateTimeFormat.format(new Date(meetingAudit.created_at)) : "Time unavailable";
+  const updatedAtLabel = meetingAudit?.updated_at ? dateTimeFormat.format(new Date(meetingAudit.updated_at)) : "Time unavailable";
+  const updatedAtDiff = meetingAudit?.updated_at && meetingAudit?.created_at
+    ? new Date(meetingAudit.updated_at).getTime() - new Date(meetingAudit.created_at).getTime()
+    : 0;
+  const editorName = meetingAudit?.updated_by
+    ? meetingAudit.updated_by_name ?? "Member name unavailable"
+    : updatedAtDiff > 0 ? "Editor not recorded" : "Not edited yet";
 
-  return <main className="min-h-screen bg-[#f5f7f8] px-5 py-8 sm:px-8"><div className="mx-auto max-w-6xl">
+  return <main className="min-h-screen bg-[#f5f7f8] px-5 py-8 sm:px-8"><div className="mx-auto max-w-7xl">
     <Link href="/meetings" className="inline-flex items-center gap-1 text-sm text-teal-800"><ArrowLeft size={15}/> Meetings &amp; reports</Link>
     <header className="mt-4 rounded-xl border border-slate-200 bg-white p-6"><div className="flex flex-wrap items-start justify-between gap-4"><div>
-      <p className="text-sm text-slate-500">{unitResult.data?.name ?? "Committee"} | {unitResult.data?.unit_type?.replaceAll("_", " ") ?? "unit"}</p>
+      <p className="text-sm text-slate-500">{meetingAudit?.unit_name ?? unitResult.data?.name ?? "Committee"} | {(meetingAudit?.unit_type ?? unitResult.data?.unit_type)?.replaceAll("_", " ") ?? "unit"}</p>
       <h1 className="mt-1 text-2xl font-semibold">{meeting.title}</h1>
       <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-500"><span className="inline-flex items-center gap-1"><CalendarDays size={14}/>{new Intl.DateTimeFormat("en", { dateStyle: "full", timeStyle: "short", timeZone: meeting.meeting_timezone }).format(new Date(meeting.meeting_at))}</span>
         {meeting.location && <span className="inline-flex items-center gap-1"><MapPin size={14}/>{meeting.location}</span>}<span className="capitalize">{meeting.meeting_type} meeting</span>{meeting.google_calendar_event_url&&<a href={meeting.google_calendar_event_url} target="_blank" rel="noreferrer" className="font-medium text-teal-800">Open Google Calendar event</a>}</p>
-    </div><div className="rounded-lg bg-teal-50 px-3 py-2 text-xs text-teal-900"><Users size={14} className="mr-1 inline"/>{presentCount} present | {attendance.length} recorded</div></div></header>
+      <div className="mt-4 grid gap-3 border-t border-slate-100 pt-4 text-xs sm:grid-cols-2">
+        <p><span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400">Created by</span><span className="mt-1 block font-medium text-slate-800">{meetingAudit?.created_by_name ?? "Member name unavailable"}</span><span className="mt-0.5 block text-slate-500">{createdAtLabel}</span></p>
+        <p><span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400">Last edited by</span><span className="mt-1 block font-medium text-slate-800">{editorName}</span><span className="mt-0.5 block text-slate-500">{updatedAtLabel}</span></p>
+      </div>
+    </div></div></header>
+
+    <section aria-labelledby="meeting-summary-heading" className="mt-5 rounded-2xl border border-teal-100 bg-white p-8 shadow-sm sm:p-10">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-teal-800">Primary meeting record</p>
+          <h2 id="meeting-summary-heading" className="mt-1 text-2xl font-semibold text-slate-950">Meeting summary</h2>
+          <p className="mt-1 text-base text-slate-500">The key discussion, decisions, and outcomes from this meeting.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2"><MeetingSummaryReader summary={meeting.summary}/>{canManage && <span className="rounded-full bg-teal-50 px-3 py-2 text-xs font-medium text-teal-900">Editable by meeting managers</span>}</div>
+      </div>
+      {canManage ? <form action={updateMeetingSummary} className="mt-5">
+        <input type="hidden" name="meetingId" value={id}/>
+        <textarea name="summary" maxLength={12000} rows={14} defaultValue={meeting.summary} placeholder="Write a clear summary of what the committee discussed and agreed." aria-label="Meeting summary" className="min-h-[55vh] w-full resize-y rounded-xl border border-slate-300 bg-slate-50 px-5 py-5 text-lg leading-8 text-slate-800 placeholder:text-slate-400 focus:border-teal-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-100"/>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-slate-500">Use blank lines for paragraphs, ## for headings, - for bullets, and **bold** for emphasis.</p><button className="h-10 rounded-lg bg-[#0c3544] px-5 text-sm font-medium text-white hover:bg-[#155064]">Save summary</button></div>
+      </form> : meeting.summary.trim() ? <div className="mt-6 rounded-2xl border border-slate-100 bg-slate-50/80 px-7 py-8 sm:px-10 sm:py-10"><MeetingSummaryContent summary={meeting.summary}/></div> : <p className="mt-5 rounded-xl bg-slate-50 px-5 py-6 text-lg leading-8 text-slate-500">No summary has been added yet.</p>}
+    </section>
 
     <div className="mt-5 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_350px]">
       <div className="space-y-5">
@@ -85,13 +115,8 @@ export default async function MeetingReportPage({ params }: PageProps<"/meetings
           <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">{[
             ["Summary", meeting.summary.trim() ? "Added" : "Needs summary", Boolean(meeting.summary.trim())],
             ["Discussion", `${discussions.length} topic${discussions.length === 1 ? "" : "s"}`, discussions.length > 0],
-            ["Attendance", `${attendance.length}/${unitMemberships.length} recorded`, attendance.length > 0],
             ["Follow-up", actions.length ? `${openActionCount} open | ${actions.length - openActionCount} done` : "No actions yet", actions.length > 0],
           ].map(([label, value, complete]) => <div key={String(label)} className={`rounded-lg p-3 ${complete ? "bg-teal-50" : "bg-slate-50"}`}><p className="text-[10px] font-medium uppercase tracking-wide text-slate-500">{label}</p><p className="mt-1 text-xs font-semibold text-slate-800">{value}</p></div>)}</div>
-        </section>
-
-        <section className="rounded-xl border border-slate-200 bg-white p-5"><div className="flex items-center gap-2"><FileText size={17} className="text-teal-800"/><h2 className="font-semibold">Meeting summary</h2></div>
-          {canManage ? <form action={updateMeetingSummary} className="mt-3"><input type="hidden" name="meetingId" value={id}/><textarea name="summary" maxLength={12000} rows={5} defaultValue={meeting.summary} placeholder="Summarize the meeting and its main outcomes" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm leading-6"/><button className="mt-2 h-9 rounded-lg bg-[#0c3544] px-4 text-xs font-medium text-white">Save summary</button></form> : <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-600">{meeting.summary || "No summary has been added yet."}</p>}
         </section>
 
         <section className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">Discussion and decisions</h2>
@@ -108,15 +133,11 @@ export default async function MeetingReportPage({ params }: PageProps<"/meetings
       </div>
 
       <aside className="space-y-5">
-        {canManage && <section className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">Meeting details</h2><form action={updateMeetingDetails} className="mt-3 space-y-2"><input type="hidden" name="meetingId" value={id}/><label className="block text-xs font-medium text-slate-700">Title<input name="title" required minLength={3} maxLength={160} defaultValue={meeting.title} className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-xs"/></label><label className="block text-xs font-medium text-slate-700">Type<select name="meetingType" defaultValue={meeting.meeting_type} className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs">{["regular", "special", "planning", "review", "other"].map((type) => <option key={type} value={type}>{type[0].toUpperCase() + type.slice(1)}</option>)}</select></label><label className="block text-xs font-medium text-slate-700">Location or call link<input name="location" maxLength={240} defaultValue={meeting.location} className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-xs"/></label><button className="h-9 w-full rounded-lg border border-teal-800 text-xs font-medium text-teal-900">Save meeting details</button></form></section>}
-        {canManage&&<section className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">Google Calendar event</h2>{calendarLinksReady?<><p className="mt-1 text-xs leading-5 text-slate-500">Keep invitations and reminders in Google Calendar. This meeting report stores the link.</p><form action={updateMeetingCalendarLink} className="mt-3 space-y-2"><input type="hidden" name="meetingId" value={id}/><input name="calendarEventUrl" type="url" defaultValue={meeting.google_calendar_event_url??""} maxLength={2000} placeholder="https://calendar.google.com/calendar/event?..." className="h-10 w-full rounded-lg border border-slate-300 px-3 text-xs"/><button className="h-9 w-full rounded-lg border border-teal-800 text-xs font-medium text-teal-900">Save Calendar link</button></form></>:<p role="status" className="mt-3 text-xs text-amber-800">Apply the Google Workspace links migration to attach Calendar events.</p>}</section>}
-        <section className="rounded-xl border border-slate-200 bg-white p-5"><div className="flex items-center justify-between"><h2 className="font-semibold">Attendance</h2><span className="text-xs text-slate-400">{attendance.length} recorded</span></div>
-          {unitMemberships.length === 0 ? <p className="mt-4 text-sm text-slate-500">No active members are available in this unit.</p> : <form action={recordAttendance} className="mt-3"><input type="hidden" name="meetingId" value={id}/><div className="divide-y divide-slate-100">{unitMemberships.map((membership) => <label key={membership.id} className="flex items-center justify-between gap-2 py-2"><span className="text-xs text-slate-700">{membershipLabels.get(membership.id)}{attendanceByMembership.has(membership.id) && <span className="ml-1 text-[10px] text-slate-400">· saved</span>}</span><select name={`attendanceStatus:${membership.id}`} defaultValue={attendanceByMembership.get(membership.id)?.attendance_status ?? ""} disabled={!canManage} aria-label={`Attendance for ${membershipLabels.get(membership.id)}`} className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-[10px]"><option value="">Not marked</option><option value="present">Present</option><option value="late">Late</option><option value="excused">Excused</option><option value="absent">Absent</option></select></label>)}</div>{canManage && <button className="mt-3 h-9 w-full rounded-lg border border-teal-800 text-xs font-medium text-teal-900">Save attendance roster</button>}</form>}
-        </section>
-
+        {canManage && <section className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">Meeting details</h2><form action={updateMeetingDetails} className="mt-3 space-y-2"><input type="hidden" name="meetingId" value={id}/><label className="block text-xs font-medium text-slate-700">Title<input name="title" required minLength={3} maxLength={160} defaultValue={meeting.title} className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-xs"/></label><label className="block text-xs font-medium text-slate-700">Type<select name="meetingType" defaultValue={meeting.meeting_type} className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs">{["regular", "special", "planning", "review", "other"].map((type) => <option key={type} value={type}>{type[0].toUpperCase() + type.slice(1)}</option>)}</select></label><label className="block text-xs font-medium text-slate-700">Location or call link <span className="font-normal text-slate-400">Optional</span><input name="location" maxLength={240} defaultValue={meeting.location} placeholder="Room or meeting link (optional)" className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-xs"/></label><button className="h-9 w-full rounded-lg border border-teal-800 text-xs font-medium text-teal-900">Save meeting details</button></form></section>}
+        {canManage&&<section className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">Google Calendar event <span className="font-normal text-slate-400">Optional</span></h2>{calendarLinksReady?<><p className="mt-1 text-xs leading-5 text-slate-500">Add the EXMO Calendar link if one exists. Leave blank if this meeting has no Calendar event.</p><form action={updateMeetingCalendarLink} className="mt-3 space-y-2"><input type="hidden" name="meetingId" value={id}/><input name="calendarEventUrl" type="url" defaultValue={meeting.google_calendar_event_url??""} maxLength={2000} placeholder="Paste an EXMO Calendar event link (optional)" className="h-10 w-full rounded-lg border border-slate-300 px-3 text-xs"/><button className="h-9 w-full rounded-lg border border-teal-800 text-xs font-medium text-teal-900">Save Calendar link</button></form></>:<p role="status" className="mt-3 text-xs text-amber-800">Apply the Google Workspace links migration to attach Calendar events.</p>}</section>}
         <section className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">Google Drive materials</h2>
           {links.length === 0 ? <p className="mt-4 text-sm text-slate-500">No related Drive files yet.</p> : <div className="mt-3 divide-y divide-slate-100">{links.map((link) => <a key={link.id} href={link.url} target="_blank" rel="noreferrer" className="flex items-start gap-2 py-3 text-teal-900 hover:text-teal-700"><ExternalLink size={14} className="mt-0.5 shrink-0"/><span><span className="block text-sm font-medium">{link.title}</span><span className="mt-0.5 block text-[10px] capitalize text-slate-500">{link.link_type.replaceAll("_", " ")}</span>{link.notes && <span className="mt-1 block text-xs text-slate-600">{link.notes}</span>}</span></a>)}</div>}
-          {canManage && <form action={addMeetingDriveLink} className="mt-4 space-y-2 border-t border-slate-100 pt-4"><input type="hidden" name="meetingId" value={id}/><input name="title" required minLength={2} maxLength={160} placeholder="File or folder title" className="h-10 w-full rounded-lg border border-slate-300 px-3 text-xs"/><select name="linkType" className="h-10 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs"><option value="agenda">Agenda</option><option value="minutes">Minutes</option><option value="presentation">Presentation</option><option value="attendance">Attendance sheet</option><option value="folder">Folder</option><option value="document">Document</option><option value="other">Other</option></select><input name="url" type="url" required placeholder="https://drive.google.com/..." className="h-10 w-full rounded-lg border border-slate-300 px-3 text-xs"/><textarea name="notes" rows={2} maxLength={1000} placeholder="Optional context" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"/><button className="h-9 w-full rounded-lg border border-teal-800 text-xs font-medium text-teal-900">Add Drive link</button></form>}
+          {canManage && <form action={addMeetingDriveLink} className="mt-4 space-y-2 border-t border-slate-100 pt-4"><input type="hidden" name="meetingId" value={id}/><input name="title" required minLength={2} maxLength={160} placeholder="File or folder title" className="h-10 w-full rounded-lg border border-slate-300 px-3 text-xs"/><select name="linkType" className="h-10 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs"><option value="agenda">Agenda</option><option value="minutes">Minutes</option><option value="presentation">Presentation</option><option value="folder">Folder</option><option value="document">Document</option><option value="other">Other</option></select><input name="url" type="url" required placeholder="https://drive.google.com/..." className="h-10 w-full rounded-lg border border-slate-300 px-3 text-xs"/><textarea name="notes" rows={2} maxLength={1000} placeholder="Optional context" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"/><button className="h-9 w-full rounded-lg border border-teal-800 text-xs font-medium text-teal-900">Add Drive link</button></form>}
         </section>
       </aside>
     </div>

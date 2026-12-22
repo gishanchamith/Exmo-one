@@ -16,19 +16,30 @@ test("every HR and committee sidebar item has an implemented route", () => {
     ["Members", "src/app/members/page.tsx"],
     ["Volunteer Pool", "src/app/volunteers/page.tsx"],
     ["Committee Progress", "src/app/departments/page.tsx"],
-    ["Projects", "src/app/projects/page.tsx"],
+    ["EXMO Overview", "src/app/projects/page.tsx"],
     ["Tasks", "src/app/tasks/page.tsx"],
     ["Milestones", "src/app/milestones/page.tsx"],
     ["Requests & Approvals", "src/app/requests/page.tsx"],
     ["Risks & Issues", "src/app/risks/page.tsx"],
     ["Weekly Reports", "src/app/reports/page.tsx"],
-    ["Budget References", "src/app/budget/page.tsx"],
   ];
 
   for (const [label, page] of requiredRoutes) {
     assert.ok(navigation.includes(`"${label}"`), `${label} should appear in navigation data`);
     assert.ok(existsSync(resolve(workspace, page)), `${label} should have an app route`);
   }
+});
+
+test("external budget references are removed from app routes and actions", () => {
+  const actions = readFileSync(resolve(workspace, "src/app/coordination/actions.ts"), "utf8");
+  const readme = readFileSync(resolve(workspace, "README.md"), "utf8");
+  const migration = readFileSync(resolve(workspace, "supabase/migrations/20261223000100_remove_budget_reference_feature.sql"), "utf8");
+  assert.doesNotMatch(navigation, /Budget References|\/budget/);
+  assert.doesNotMatch(actions, /BudgetReference|budget_system_references|\/budget/);
+  assert.doesNotMatch(readme, /external budget system|budget references/i);
+  assert.ok(!existsSync(resolve(workspace, "src/app/budget/page.tsx")), "the budget reference page route is removed");
+  assert.match(migration, /revoke all on table public\.budget_system_references from public, anon, authenticated/);
+  assert.match(migration, /permissions = permissions - 'budget\.read' - 'budget\.manage'/);
 });
 
 test("members are served through the scoped directory RPC", () => {

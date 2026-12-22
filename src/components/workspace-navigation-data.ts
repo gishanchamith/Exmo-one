@@ -1,37 +1,39 @@
 import {
-  Activity,
   Bell,
   Building2,
   CalendarDays,
   CheckSquare,
   ClipboardCheck,
-  Download,
   FileBarChart2,
   FolderKanban,
   LayoutDashboard,
   Network,
-  Radio,
-  Search,
   ShieldAlert,
   Users,
-  WalletCards,
+  // Icons for deferred navigation groups:
+  // Activity,
+  // Download,
+  // Radio,
+  // Search,
   type LucideIcon,
 } from "lucide-react";
 
 export const navigationGroups: { label: string; items: [LucideIcon, string][] }[] = [
   { label: "WORKSPACE", items: [[LayoutDashboard, "Dashboard"], [CheckSquare, "My Tasks"], [CalendarDays, "Meetings"], [Bell, "Notifications"]] },
   { label: "PEOPLE & STRUCTURE", items: [[Network, "Organization"], [Users, "Members"], [Users, "Volunteer Pool"], [Building2, "Committee Progress"]] },
-  { label: "COMMITTEE WORK", items: [[FolderKanban, "Projects"], [CheckSquare, "Tasks"], [CalendarDays, "Milestones"], [ClipboardCheck, "Requests & Approvals"], [ShieldAlert, "Risks & Issues"], [FileBarChart2, "Weekly Reports"], [WalletCards, "Budget References"]] },
+  { label: "COMMITTEE WORK", items: [[FolderKanban, "EXMO Overview"], [CheckSquare, "Tasks"], [CalendarDays, "Milestones"], [ClipboardCheck, "Requests & Approvals"], [ShieldAlert, "Risks & Issues"], [FileBarChart2, "Weekly Reports"]] },
+  /* Deferred until a future release.
   { label: "EVENT SUPPORT", items: [[Users, "Exhibitions"], [CalendarDays, "Programme"], [Network, "Venues & Zones"], [FolderKanban, "Resources"], [CheckSquare, "Sponsors"]] },
   { label: "LIVE OPERATIONS", items: [[Activity, "Live Operations"], [ShieldAlert, "Incident Register"], [Bell, "Announcements"], [ClipboardCheck, "Readiness"], [CalendarDays, "Shift Handovers"], [Radio, "Emergency & Offline"]] },
   { label: "POST EVENT", items: [[FileBarChart2, "Post-event Closeout"], [Search, "Search Records"], [Download, "Data Exports"]] },
+  */
 ];
 
 export const navigationRoutes: Record<string, string> = {
   Dashboard: "/",
   "My Tasks": "/my-tasks",
   Tasks: "/tasks",
-  Projects: "/projects",
+  "EXMO Overview": "/projects",
   Milestones: "/milestones",
   Organization: "/organization",
   Members: "/members",
@@ -42,7 +44,7 @@ export const navigationRoutes: Record<string, string> = {
   "Requests & Approvals": "/requests",
   "Risks & Issues": "/risks",
   "Weekly Reports": "/reports",
-  "Budget References": "/budget",
+  /* Deferred until a future release.
   Exhibitions: "/exhibitions",
   Programme: "/programme",
   "Venues & Zones": "/spaces",
@@ -57,11 +59,13 @@ export const navigationRoutes: Record<string, string> = {
   "Post-event Closeout": "/post-event",
   "Search Records": "/search",
   "Data Exports": "/exports",
+  */
 };
 
 export const mobileLinks = [
   ["Dashboard", "/"], ["My Tasks", "/my-tasks"], ["Meetings", "/meetings"], ["Notifications", "/notifications"],
   ["Organization", "/organization"], ["Members", "/members"], ["Volunteer Pool", "/volunteers"], ["Committee Progress", "/departments"],
-  ["Projects", "/projects"], ["Tasks", "/tasks"], ["Milestones", "/milestones"], ["Requests", "/requests"],
-  ["Risks", "/risks"], ["Reports", "/reports"], ["Budget", "/budget"], ["Search", "/search"],
+  ["EXMO Overview", "/projects"], ["Tasks", "/tasks"], ["Milestones", "/milestones"], ["Requests", "/requests"],
+  ["Risks", "/risks"], ["Reports", "/reports"],
+  // ["Search", "/search"],
 ] as const;

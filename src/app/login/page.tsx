@@ -15,6 +15,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
         </div>
         <h1 className="text-2xl font-semibold text-slate-950">Welcome back</h1>
         <p className="mt-2 text-sm text-slate-600">Sign in with your authorized EXMO account.</p>
+        {params.notice && <p role="status" className="mt-5 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{params.notice}</p>}
         {error && <p role="alert" className="mt-5 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
         <form action={signIn} className="mt-6 space-y-4">
           <label className="block text-sm font-medium text-slate-700">University email<input required name="email" type="email" autoComplete="email" className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 px-3 outline-none focus:border-teal-700 focus:ring-2 focus:ring-teal-100" /></label>

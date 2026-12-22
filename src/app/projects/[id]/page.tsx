@@ -1,30 +1,7 @@
-import Link from "next/link";
-import { notFound, redirect } from "next/navigation";
-import { CalendarDays, CheckCircle2, CircleDashed, Flag, Layers3 } from "lucide-react";
-import { createClient } from "@/lib/supabase/server";
-import { completeMilestone, createMilestone } from "./actions";
+import { redirect } from "next/navigation";
 
-export const instant=false;
+export const instant = false;
 
-export default async function ProjectDetailPage({params}:PageProps<"/projects/[id]">){
-  const {id}=await params;
-  const supabase=await createClient(); if(!supabase) redirect("/login");
-  const {data:{user}}=await supabase.auth.getUser(); if(!user) redirect("/login");
-  const {data:project}=await supabase.from("projects").select("id,name,description,status,priority,starts_on,due_on,owner_unit_id,event_edition_id").eq("id",id).maybeSingle();
-  if(!project) notFound();
-  const [milestoneResult,taskResult,unitResult]=await Promise.all([
-    supabase.from("milestones").select("id,name,description,due_on,weight,completed_at").eq("project_id",id).order("due_on"),
-    supabase.from("tasks").select("id,title,status,priority,due_on,owner_id").eq("project_id",id).order("due_on").limit(100),
-    supabase.from("organizational_units").select("name").eq("id",project.owner_unit_id).maybeSingle(),
-  ]);
-  const milestones=milestoneResult.data??[]; const tasks=taskResult.data??[];
-  const completedWeight=milestones.filter(item=>item.completed_at).reduce((sum,item)=>sum+Number(item.weight),0);
-  const totalWeight=milestones.reduce((sum,item)=>sum+Number(item.weight),0);
-  const milestoneProgress=totalWeight?Math.round(completedWeight/totalWeight*100):0;
-  return <main className="min-h-screen bg-[#f5f7f8] px-5 py-8 sm:px-8"><div className="mx-auto max-w-6xl"><Link href="/projects" className="text-sm text-teal-800">← Projects</Link>
-    <header className="mt-4 rounded-xl border border-slate-200 bg-white p-6"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-sm text-slate-500">{unitResult.data?.name??"Organizational unit"} / Project</p><h1 className="mt-1 text-2xl font-semibold">{project.name}</h1><p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">{project.description||"No project description has been added."}</p></div><span className="rounded-full bg-slate-100 px-3 py-1 text-xs capitalize text-slate-600">{project.status.replaceAll("_"," ")}</span></div><div className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-500"><span className="flex items-center gap-1.5"><Flag size={14}/>{project.priority} priority</span><span className="flex items-center gap-1.5"><CalendarDays size={14}/>{project.due_on?`Due ${project.due_on}`:"No deadline"}</span><span className="flex items-center gap-1.5"><Layers3 size={14}/>{milestones.length} milestones</span></div></header>
-    <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]"><section className="rounded-xl border border-slate-200 bg-white p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Milestones</h2><p className="mt-1 text-xs text-slate-500">Weighted completion: {milestoneProgress}%</p></div><div className="h-2 w-36 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-teal-700" style={{width:`${milestoneProgress}%`}}/></div></div>{milestones.length===0?<div className="grid justify-items-center py-14 text-center"><Flag size={28} className="text-slate-300"/><p className="mt-3 text-sm font-medium">No milestones yet</p><p className="mt-1 text-xs text-slate-500">Break the project into measurable deliverables.</p></div>:<div className="mt-4 divide-y divide-slate-100">{milestones.map(item=><article key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-4"><div className="flex items-start gap-3"><span className="mt-0.5 text-teal-800">{item.completed_at?<CheckCircle2 size={18}/>:<CircleDashed size={18}/>}</span><div><p className="text-sm font-medium">{item.name}</p>{item.description&&<p className="mt-1 text-xs text-slate-500">{item.description}</p>}<p className="mt-1 text-[11px] text-slate-400">Weight {item.weight} · {item.due_on?`Due ${item.due_on}`:"No deadline"}</p></div></div>{!item.completed_at&&<form action={completeMilestone}><input type="hidden" name="milestoneId" value={item.id}/><input type="hidden" name="projectId" value={id}/><button className="text-xs font-semibold text-teal-800">Mark complete</button></form>}</article>)}</div>}</section>
-    <section className="h-fit rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">Add milestone</h2><p className="mt-1 text-xs leading-5 text-slate-500">Milestones are weighted for transparent project progress.</p><form action={createMilestone} className="mt-4 space-y-3"><input type="hidden" name="projectId" value={id}/><label className="block text-xs font-medium">Name<input name="name" required minLength={2} maxLength={160} className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm"/></label><label className="block text-xs font-medium">Description<textarea name="description" rows={3} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"/></label><div className="grid grid-cols-2 gap-3"><label className="block text-xs font-medium">Weight<input name="weight" type="number" min="0.1" max="100" step="0.1" defaultValue="1" className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm"/></label><label className="block text-xs font-medium">Deadline<input type="date" name="dueOn" className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-2 text-xs"/></label></div><button className="h-10 w-full rounded-lg bg-[#0c3544] text-sm font-medium text-white">Add milestone</button></form></section></div>
-    <section className="mt-5 rounded-xl border border-slate-200 bg-white p-5"><div className="flex items-center justify-between"><h2 className="font-semibold">Project tasks</h2><Link href="/tasks" className="text-xs font-semibold text-teal-800">Task register →</Link></div>{tasks.length===0?<p className="mt-4 text-sm text-slate-500">No tasks are linked to this project yet.</p>:<div className="mt-3 divide-y divide-slate-100">{tasks.map(task=><div key={task.id} className="flex flex-wrap items-center justify-between gap-2 py-3"><span className="text-sm">{task.title}</span><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs capitalize text-slate-600">{task.status.replaceAll("_"," ")}</span></div>)}</div>}</section>
-  </div></main>;
+export default function LegacyProjectPage() {
+  redirect("/projects");
 }

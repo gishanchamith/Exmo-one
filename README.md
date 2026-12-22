@@ -12,21 +12,29 @@ Unified event management platform for EXMO.
 
 1. Install Node.js 22.18+ and npm.
 2. Run `npm install`.
-3. Copy `.env.example` to `.env.local` and fill in the Supabase project URL and publishable key.
+3. Copy `.env.example` to `.env.local` and fill in the Supabase project URL, publishable key, and server-only secret key.
 4. Apply every file in `supabase/migrations/` in filename order, using the Supabase SQL editor or the Supabase CLI.
 5. Run `supabase/seed.sql` to create the EXMO ’27 edition, initial committees, and role definitions.
 6. Create the first user in Supabase Auth, then replace the example UUID in `supabase/bootstrap_admin.sql` with that user's Auth id and run the script. It grants the first Chairperson membership so the app can be administered. Run this one-time bootstrap only for a trusted administrator.
-7. Sign in as the Chairperson and use Organization to add units, members, and roles. Further users can be invited through Supabase Auth; their profile is created automatically.
+7. Sign in as the Chairperson and use Organization to add units. Create member logins, memberships, and permitted roles from Members.
 8. Configure Supabase Auth redirect URLs to include your local URL (`http://localhost:3000/**`) and deployed URL.
 9. Start with `npm run dev`.
 
-The sign-in page uses Supabase email/password authentication. Account creation is intentionally disabled. Dashboard metrics and activity are read from Postgres and reflect records visible to the signed-in user.
+The sign-in page uses Supabase email/password authentication. Public self-registration is disabled. Dashboard metrics and activity are read from Postgres and reflect records visible to the signed-in user.
 
-Meeting reports are organized by committee or subcommittee. They capture a summary, discussion topics and decisions, attendance, assigned follow-up actions, and related Google Drive or Docs links. The meeting feature is added by `20261222050025_committee_meetings_reporting.sql` and requires the `meetings.manage` role permission to create or edit reports.
+## Member account provisioning
+
+Authorized leaders create accounts from **People & Structure → Members → Create a new member account**. Executive leaders with event-wide `members.manage` access can create accounts across their event. Committee, subcommittee, and department leaders can create accounts only in their unit and its managed descendants. PostgreSQL checks the selected unit before Supabase Auth Admin creates the login, and membership/role policies check it again when the member is attached.
+
+Account creation does not send a Supabase email. The form generates a temporary password and displays it once to the authorized leader. Share it privately with the member. On first sign-in, EXMO One directs them to set a private password of at least 12 characters; they then sign in again with that password. Use **Add an existing account to another unit** when the person already has an EXMO One login.
+
+Set `SUPABASE_SECRET_KEY` in local `.env.local` and the Vercel project's server environment variables. Get the secret from the Supabase project's API keys settings. Keep the name server-only; never prefix it with `NEXT_PUBLIC_` or put its value in source control. The public publishable key remains the key used for browser/session data access.
+
+Meeting reports are organized by committee or subcommittee. They capture a summary, discussion topics and decisions, assigned follow-up actions, and related Google Drive or Docs links. Every signed-in EXMO account can read reports across committees; existing manager and assignee permissions still control edits. Creator and last-editor details are tracked in `20261222200000_meeting_visibility_and_audit.sql`. Meeting reports require the `meetings.manage` role permission to create or edit.
 
 ## Governance and event preparation
 
-The coordination workspace includes requests between units, assigned approvals, risks/issues, weekly reports, department readiness, and references to the external budget system. EXMO One stores only external budget IDs, links, and status; it does not reproduce financial amounts or transactions.
+The coordination workspace includes requests between units, assigned approvals, risks/issues, weekly reports, and department readiness. EXMO One does not store or track financial data.
 
 Event preparation includes exhibitor applications and readiness, programme sessions, a venue/zone directory, resource reservations, volunteer shifts and attendance, and sponsor deliverables. PostgreSQL enforces schedule/resource/volunteer conflicts. Contact data for exhibitors, volunteers, and sponsors is restricted by role and organizational-unit scope.
 
@@ -56,9 +64,9 @@ For a hosted smoke test, review and manually run `supabase/seed_hosted_test_user
 - `npm run typecheck` — TypeScript checks
 - `npm run build` — production build
 
-Run `npm test` for Node built-in tests that cover CSV formula escaping and search input sanitization.
+Run `npm test` for Node built-in tests that cover CSV formula escaping, search input sanitization, and membership management.
 
-The phase-specific pgTAP files are `supabase/tests/phase1_access_test.sql` through `supabase/tests/phase5_closeout_archive_test.sql`. Run them against a disposable test database after applying the migrations and seed. The SQL tests are authored but need a PostgreSQL runtime.
+The phase-specific pgTAP files are in `supabase/tests/`. Run them against a disposable test database after applying the migrations and seed. The SQL tests are authored but need a PostgreSQL runtime.
 
 After hosted verification, `supabase/cleanup_hosted_test_users.sql` removes only the three temporary Auth test users. It preserves the event seed and database schema; the transaction fails safely if other rows still reference those test profiles.
 

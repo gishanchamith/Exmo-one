@@ -145,24 +145,6 @@ export async function addDiscussionItem(formData: FormData) {
   revalidatePath(meetingPath(parsed.data.meetingId));
 }
 
-export async function recordAttendance(formData: FormData) {
-  const parsed = z.string().uuid().safeParse(formData.get("meetingId"));
-  if (!parsed.success) throw new Error("Choose a valid meeting.");
-  const statuses = new Set(["present", "late", "excused", "absent"]);
-  const records = [...formData.entries()].flatMap(([key, value]) => {
-    const membershipId = key.startsWith("attendanceStatus:") ? key.slice("attendanceStatus:".length) : "";
-    if (!membershipId || typeof value !== "string" || !statuses.has(value)) return [];
-    const id = z.string().uuid().safeParse(membershipId);
-    return id.success ? [{ meeting_id: parsed.data, membership_id: id.data, attendance_status: value, recorded_at: new Date().toISOString() }] : [];
-  });
-  if (!records.length) return;
-  if (records.length > 500) throw new Error("Attendance updates are limited to 500 members at a time.");
-  const { supabase } = await getMeetingClient();
-  const { error } = await supabase.from("meeting_attendance").upsert(records, { onConflict: "meeting_id,membership_id" });
-  if (error) throw new Error("Attendance could not be saved. Confirm the members belong to this committee.");
-  revalidatePath(meetingPath(parsed.data));
-}
-
 export async function addMeetingActionItem(formData: FormData) {
   const parsed = z.object({
     meetingId: z.string().uuid(), title: z.string().trim().min(3).max(180),
@@ -209,7 +191,7 @@ export async function updateMeetingActionStatus(formData: FormData) {
 export async function addMeetingDriveLink(formData: FormData) {
   const parsed = z.object({
     meetingId: z.string().uuid(), title: z.string().trim().min(2).max(160),
-    linkType: z.enum(["agenda", "minutes", "presentation", "attendance", "folder", "document", "other"]),
+    linkType: z.enum(["agenda", "minutes", "presentation", "folder", "document", "other"]),
     url: z.string().url().max(2000).refine((value) => {
       try { return ["drive.google.com", "docs.google.com"].includes(new URL(value).hostname); }
       catch { return false; }

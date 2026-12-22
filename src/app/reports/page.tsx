@@ -1,37 +1,98 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { FileBarChart2 } from "lucide-react";
+import { ArrowRight, FileBarChart2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { asRows } from "@/lib/supabase/relations";
-import { createWeeklyReport, reviewWeeklyReport, submitWeeklyReport, updateWeeklyReportDraft } from "@/app/coordination/actions";
+import { CreateWeeklyReportDialog } from "./create-weekly-report-dialog";
 
 export const instant = false;
+
+type Membership = {
+  event_edition_id: string;
+  organizational_unit_id: string;
+  is_active: boolean;
+  ends_at: string | null;
+  role_assignments?: unknown;
+};
+
+function hasPermission(membership: Membership, permission: string) {
+  return asRows(membership.role_assignments as { roles?: unknown }[] | { roles?: unknown } | null)
+    .some((assignment) => asRows(assignment.roles as { permissions?: unknown }[] | { permissions?: unknown } | null)
+      .some((role) => Array.isArray(role.permissions) && role.permissions.includes(permission)));
+}
 
 export default async function ReportsPage() {
   const supabase = await createClient();
   if (!supabase) redirect("/login");
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/login");
-  const { data: memberships } = await supabase.from("memberships").select("id,event_edition_id,organizational_unit_id,is_active,role_assignments(roles(permissions))").eq("user_id", user.id).eq("is_active", true);
-  const eventIds = [...new Set((memberships ?? []).map((item) => item.event_edition_id))];
-  const perms = (memberships ?? []).flatMap((item) => asRows(item.role_assignments).flatMap((assignment) => asRows(assignment.roles)).flatMap((role) => Array.isArray(role.permissions) ? role.permissions : []));
-  const canCreate = perms.includes("reports.submit");
-  const canReview = perms.includes("reports.review");
-  const empty = "00000000-0000-0000-0000-000000000000";
+
+  const { data: membershipRows, error: membershipError } = await supabase.from("memberships")
+    .select("event_edition_id,organizational_unit_id,is_active,ends_at,role_assignments(roles(permissions))")
+    .eq("user_id", user.id).eq("is_active", true);
+  const now = new Date().getTime();
+  const memberships = (membershipRows ?? []).filter((membership) => !membership.ends_at || new Date(membership.ends_at).getTime() > now) as Membership[];
+  const eventIds = [...new Set(memberships.map((membership) => membership.event_edition_id))];
+  const eventReportManagerIds = new Set(memberships.filter((membership) => hasPermission(membership, "reports.manage"))
+    .map((membership) => membership.event_edition_id));
+
   const [reportResult, unitResult] = await Promise.all([
-    supabase.from("weekly_reports").select("id,event_edition_id,organizational_unit_id,period_start,period_end,status,summary,completed_this_week,blockers,decisions_needed,priorities_next_week,metric_snapshot,submitted_at,review_note,reviewed_at").order("period_end", { ascending: false }).limit(150),
-    supabase.from("organizational_units").select("id,event_edition_id,name").in("event_edition_id", eventIds.length ? eventIds : [empty]).order("name"),
+    supabase.from("weekly_reports")
+      .select("id,event_edition_id,organizational_unit_id,period_start,period_end,status,summary,completed_this_week,blockers,decisions_needed,priorities_next_week,submitted_at,review_note,reviewed_at")
+      .order("period_end", { ascending: false }).limit(150),
+    eventIds.length
+      ? supabase.from("organizational_units").select("id,event_edition_id,name,unit_type").in("event_edition_id", eventIds).order("name")
+      : Promise.resolve({ data: [], error: null }),
   ]);
   const reports = reportResult.data ?? [];
   const units = unitResult.data ?? [];
   const unitNames = new Map(units.map((unit) => [unit.id, unit.name]));
+  const createUnits = units.filter((unit) => memberships.some((membership) => membership.organizational_unit_id === unit.id
+    && (hasPermission(membership, "reports.submit") || eventReportManagerIds.has(unit.event_edition_id))));
 
-  return <main className="min-h-screen bg-[#f5f7f8] px-5 py-8 sm:px-8"><div className="mx-auto max-w-6xl"><Link href="/" className="text-sm text-teal-800">← Dashboard</Link><div className="mt-4 flex flex-wrap items-end justify-between gap-3"><div><p className="text-sm text-slate-500">Coordination / Governance cadence</p><h1 className="mt-1 text-2xl font-semibold">Weekly reports</h1><p className="mt-1 max-w-2xl text-sm text-slate-500">Unit updates combine narrative, blockers and decisions with an immutable snapshot of visible task and request metrics.</p></div><span className="rounded-full bg-teal-50 px-3 py-1 text-xs font-medium text-teal-900">{reports.length} reports</span></div>
-    {reportResult.error?.code === "42P01" && <div role="status" className="mt-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Apply the Phase 2 governance migration in Supabase to enable weekly reports.</div>}
-    <div className="mt-6 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_330px]"><section className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">Report history</h2>{reports.length === 0 ? <div className="grid justify-items-center py-14 text-center"><FileBarChart2 size={29} className="text-slate-300"/><p className="mt-3 text-sm font-medium">No weekly reports yet</p><p className="mt-1 text-xs text-slate-500">Submit one report per unit and reporting period.</p></div> : <div className="mt-3 divide-y divide-slate-100">{reports.map((report) => <article key={report.id} className="py-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs text-slate-500">{unitNames.get(report.organizational_unit_id) ?? "Unit"} · {report.period_start} – {report.period_end}</p><h3 className="mt-1 font-semibold">{report.summary || "Weekly status report"}</h3></div><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs capitalize">{report.status}</span></div><div className="mt-3 grid gap-3 sm:grid-cols-2">{[["Completed", report.completed_this_week], ["Blockers", report.blockers], ["Decisions needed", report.decisions_needed], ["Next week", report.priorities_next_week]].map(([label, value]) => value ? <div key={label}><p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{label}</p><p className="mt-1 whitespace-pre-wrap text-xs leading-5 text-slate-600">{value}</p></div> : null)}</div>{report.metric_snapshot && <details className="mt-3 rounded-lg bg-slate-50 px-3 py-2"><summary className="cursor-pointer text-xs font-medium text-slate-600">System metrics captured at submission</summary><pre className="mt-2 overflow-auto text-[11px] leading-5 text-slate-500">{JSON.stringify(report.metric_snapshot, null, 2)}</pre></details>}{report.review_note && <p className="mt-3 rounded-lg bg-teal-50 p-3 text-xs text-teal-900"><b>Review:</b> {report.review_note}</p>}
-          {report.status === "draft" && <div className="mt-4"><details><summary className="cursor-pointer text-xs font-semibold text-teal-800">Edit draft</summary><form action={updateWeeklyReportDraft} className="mt-3 grid gap-2"><input type="hidden" name="id" value={report.id}/>{([["summary", "Summary", report.summary], ["completed", "Completed this week", report.completed_this_week], ["blockers", "Blockers", report.blockers], ["decisions", "Decisions needed", report.decisions_needed], ["priorities", "Priorities next week", report.priorities_next_week]] as const).map(([name, label, value]) => <label key={name} className="text-xs font-medium">{label}<textarea name={name} defaultValue={value} rows={2} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"/></label>)}<button className="h-9 rounded-lg border border-slate-300 text-xs">Save draft</button></form></details><form action={submitWeeklyReport} className="mt-2"><input type="hidden" name="id" value={report.id}/><button className="h-9 rounded-lg bg-[#0c3544] px-4 text-xs font-medium text-white">Submit report &amp; capture metrics</button></form></div>}
-          {report.status === "submitted" && canReview && <form action={reviewWeeklyReport} className="mt-4 flex gap-2"><input type="hidden" name="id" value={report.id}/><input name="note" maxLength={3000} placeholder="Review note (optional)" className="h-9 min-w-0 flex-1 rounded-lg border border-slate-300 px-3 text-xs"/><button className="rounded-lg bg-teal-800 px-3 text-xs font-medium text-white">Mark reviewed</button></form>}
-        </article>)}</div>}</section>
-      <section className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">Create weekly report</h2>{!canCreate ? <p className="mt-3 text-sm text-slate-500">A unit reporting role can prepare a report.</p> : <form action={createWeeklyReport} className="mt-4 space-y-3"><label className="block text-xs font-medium">Organizational unit<select name="unitId" required className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm">{units.filter((unit) => (memberships ?? []).some((item) => item.organizational_unit_id === unit.id)).map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}</select></label><div className="grid grid-cols-2 gap-2"><label className="text-xs font-medium">Period start<input name="periodStart" type="date" required className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-2 text-sm"/></label><label className="text-xs font-medium">Period end<input name="periodEnd" type="date" required className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-2 text-sm"/></label></div><label className="block text-xs font-medium">Summary<textarea name="summary" maxLength={10000} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"/></label><label className="block text-xs font-medium">Completed this week<textarea name="completed" maxLength={6000} rows={2} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"/></label><label className="block text-xs font-medium">Blockers<textarea name="blockers" maxLength={6000} rows={2} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"/></label><label className="block text-xs font-medium">Decisions needed<textarea name="decisions" maxLength={6000} rows={2} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"/></label><label className="block text-xs font-medium">Priorities next week<textarea name="priorities" maxLength={6000} rows={2} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"/></label><button className="h-10 w-full rounded-lg bg-[#0c3544] text-sm font-medium text-white">Save draft</button></form>}</section>
-    </div></div></main>;
+  return <main className="min-h-screen bg-[#f5f7f8] px-5 py-8 sm:px-8">
+    <div className="mx-auto max-w-7xl">
+      <Link href="/" className="text-sm text-teal-800">← Dashboard</Link>
+      <header className="mt-4 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-sm text-slate-500">Committee Work / Weekly reporting</p>
+          <h1 className="mt-1 text-2xl font-semibold">Weekly reports</h1>
+          <p className="mt-1 max-w-3xl text-sm leading-6 text-slate-600">The written account of what each committee completed, what is blocked, what decisions it needs, and what comes next.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="rounded-full bg-teal-50 px-3 py-1.5 text-xs font-medium text-teal-900">{reports.length} reports visible to you</span>
+          {createUnits.length > 0 && <CreateWeeklyReportDialog units={createUnits} />}
+        </div>
+      </header>
+
+      {reportResult.error && <div role="status" className="mt-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Weekly reports could not load. Check the report visibility migration and your account access.</div>}
+      {(membershipError || unitResult.error) && <div role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Your committee memberships could not load, so report creation options may be incomplete.</div>}
+
+      <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
+        <div className="flex items-center gap-2"><FileBarChart2 size={18} className="text-teal-800"/><h2 className="text-lg font-semibold">Report history</h2></div>
+        {reports.length === 0 ? <div className="grid justify-items-center py-16 text-center">
+          <FileBarChart2 size={32} className="text-slate-300"/>
+          <p className="mt-3 text-sm font-medium">No reports in your committee scope</p>
+          <p className="mt-1 max-w-md text-sm leading-6 text-slate-500">You can read your committee’s reports and its subcommittee reports. Reports from unrelated committees stay private to their committee branch.</p>
+        </div> : <div className="mt-3 divide-y divide-slate-100">{reports.map((report) => <article key={report.id} className="py-5 first:pt-3 last:pb-0">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-medium text-teal-800">{unitNames.get(report.organizational_unit_id) ?? "Committee"} · {report.period_start} – {report.period_end}</p>
+              <h3 className="mt-1 text-base font-semibold text-slate-950">Weekly report</h3>
+            </div>
+            <span className={`rounded-full px-2.5 py-1 text-xs capitalize ${report.status === "reviewed" ? "bg-teal-50 text-teal-900" : report.status === "submitted" ? "bg-sky-50 text-sky-900" : "bg-slate-100 text-slate-700"}`}>{report.status}</span>
+          </div>
+          <p className="mt-3 line-clamp-3 whitespace-pre-wrap text-sm leading-6 text-slate-700">{report.summary || "No executive summary has been added yet."}</p>
+          <div className="mt-3 flex flex-wrap gap-2 text-[11px] text-slate-500">
+            {report.completed_this_week && <span className="rounded-full bg-slate-50 px-2.5 py-1">Completed work recorded</span>}
+            {report.blockers && <span className="rounded-full bg-amber-50 px-2.5 py-1 text-amber-900">Blockers recorded</span>}
+            {report.decisions_needed && <span className="rounded-full bg-violet-50 px-2.5 py-1 text-violet-900">Decision needed</span>}
+            {report.priorities_next_week && <span className="rounded-full bg-slate-50 px-2.5 py-1">Next priorities recorded</span>}
+            {report.review_note && <span className="rounded-full bg-teal-50 px-2.5 py-1 text-teal-900">Reviewer note</span>}
+          </div>
+          <Link href={`/reports/${report.id}`} className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-teal-800 hover:text-teal-700">Read full report <ArrowRight size={15}/></Link>
+        </article>)}</div>}
+      </section>
+    </div>
+  </main>;
 }

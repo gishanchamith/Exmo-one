@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public;
-select plan(11);
+select plan(12);
 
 insert into auth.users (id,instance_id,aud,role,email,encrypted_password,email_confirmed_at,created_at,updated_at,raw_app_meta_data,raw_user_meta_data)
 values
@@ -66,11 +66,17 @@ update public.weekly_reports set status='submitted',submitted_at=now(),metric_sn
 select is((select status from public.weekly_reports where summary='Weekly readiness update'),'submitted','weekly report can be submitted with a metric snapshot');
 select throws_ok($$update public.weekly_reports set summary='Changed after submission' where summary='Weekly readiness update'$$,'23514',null,'submitted weekly report narrative is immutable');
 
-insert into public.budget_system_references(event_edition_id,organizational_unit_id,external_reference,external_url,status,created_by)
-select event.id,unit.id,'BUDGET-EXMO-27-001','https://budget.example.test/requests/001','pending','44444444-4444-4444-8444-444444444444'
-from public.event_editions event join public.organizational_units unit on unit.event_edition_id=event.id and unit.name='Executive Committee'
-where event.name='EXMO' and event.year=2027;
-select is((select count(*)::int from public.budget_system_references where external_reference='BUDGET-EXMO-27-001'),1,'budget adapter stores external reference and status only');
+select ok(not has_table_privilege('authenticated','public.budget_system_references','select')
+  and not has_table_privilege('authenticated','public.budget_system_references','insert')
+  and not has_table_privilege('authenticated','public.budget_system_references','update')
+  and not has_table_privilege('authenticated','public.budget_system_references','delete')
+  and not has_table_privilege('anon','public.budget_system_references','select')
+  and not has_table_privilege('anon','public.budget_system_references','insert')
+  and not has_table_privilege('anon','public.budget_system_references','update')
+  and not has_table_privilege('anon','public.budget_system_references','delete'), 'budget reference records are no longer available through client APIs');
+
+reset role;
+select ok(not exists (select 1 from public.roles where permissions ? 'budget.read' or permissions ? 'budget.manage'), 'budget permissions are removed from role definitions');
 
 select * from finish();
 rollback;

@@ -14,6 +14,11 @@ export type MeetingListItem = {
   summary: string;
   organizational_unit_id: string;
   unit_name: string;
+  created_by_name: string | null;
+  updated_by: string | null;
+  updated_by_name: string | null;
+  created_at: string | null;
+  updated_at: string | null;
   google_calendar_event_url: string | null;
   open_action_count: number;
   done_action_count: number;
@@ -80,6 +85,7 @@ export function MeetingList({ meetings, unitOptions, page, hasNextPage }: Props)
           <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-medium capitalize text-teal-800">{meeting.unit_name} · {meeting.meeting_type.replaceAll("_", " ")}</p>
             <h3 className="mt-1 font-semibold"><Link className="hover:text-teal-800" href={`/meetings/${meeting.id}`}>{meeting.title}</Link></h3></div>
             <time className="text-xs text-slate-500">{new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: meeting.meeting_timezone }).format(date)}</time></div>
+          <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500"><span>Created by <span className="font-medium text-slate-700">{meeting.created_by_name ?? "Member name unavailable"}</span></span><span>Last edited by <span className="font-medium text-slate-700">{meeting.updated_by ? meeting.updated_by_name ?? "Member name unavailable" : meeting.created_at && meeting.updated_at && new Date(meeting.updated_at).getTime() > new Date(meeting.created_at).getTime() ? "Editor not recorded" : "Not edited yet"}</span></span></p>
           {meeting.summary && <p className="mt-2 line-clamp-2 text-sm leading-6 text-slate-600">{meeting.summary}</p>}
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-500">
             {meeting.location && <span className="flex items-center gap-1"><MapPin size={13}/>{meeting.location}</span>}

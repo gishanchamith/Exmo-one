@@ -1,7 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { randomBytes } from "node:crypto";
 import { z } from "zod";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
 async function getMembershipClient() {
@@ -39,6 +41,94 @@ export async function addMember(formData: FormData) {
   if (error?.code === "23505") throw new Error("This account already has a membership in that unit.");
   if (error) throw new Error("Membership was not added. Check the email and your unit permission, then try again.");
   revalidateMembershipViews();
+}
+
+function membershipFailure(error: { code?: string; message?: string } | null) {
+  if (error?.code === "42501") return "You do not have permission to add this member or assign this role in that unit.";
+  if (error?.code === "P0002") return "The unit is unavailable, or no confirmed account uses that email.";
+  if (error?.code === "23505") return "This account already has a membership in that unit.";
+  if (error?.code === "PGRST202") return "The membership provisioning migration is missing from Supabase.";
+  return "Membership was not added. Check the unit and your permissions, then try again.";
+}
+
+export async function createMemberAccount(formData: FormData) {
+  const input = z.object({
+    fullName: z.string().trim().min(2).max(160),
+    email: z.string().trim().email().max(320).transform((email) => email.toLowerCase()),
+    unitId: z.string().uuid(),
+    title: z.string().trim().max(120).default(""),
+    roleSelection: z.string().default(""),
+  }).safeParse({
+    fullName: formData.get("fullName"),
+    email: formData.get("email"),
+    unitId: formData.get("unitId"),
+    title: formData.get("title") ?? "",
+    roleSelection: formData.get("roleSelection") ?? "",
+  });
+  if (!input.success) throw new Error("Check the member name, email, unit, role, and title.");
+
+  const { supabase, user: actor } = await getMembershipClient();
+  const { data: canManage, error: scopeError } = await supabase.rpc("can_manage_member_unit", { target_unit: input.data.unitId });
+  if (scopeError?.code === "PGRST202") throw new Error("The account provisioning migration is missing from Supabase.");
+  if (scopeError || canManage !== true) throw new Error("You can create accounts only for your unit and its managed descendants.");
+
+  let roleId: string | null = null;
+  if (input.data.roleSelection) {
+    const [selectedUnitId, selectedRoleId, ...extra] = input.data.roleSelection.split(":");
+    if (extra.length || selectedUnitId !== input.data.unitId || !z.string().uuid().safeParse(selectedRoleId).success) {
+      throw new Error("Choose a role that is available for the selected unit.");
+    }
+    roleId = selectedRoleId;
+  }
+
+  const admin = createAdminClient();
+  const temporaryPassword = `Exmo!7${randomBytes(32).toString("base64url")}`;
+  const { data: created, error: createError } = await admin.auth.admin.createUser({
+    email: input.data.email,
+    password: temporaryPassword,
+    email_confirm: true,
+    user_metadata: { full_name: input.data.fullName },
+    app_metadata: { must_change_password: true },
+  });
+  if (createError || !created.user) {
+    if (createError?.code === "email_exists" || createError?.status === 422) {
+      throw new Error("An account already uses this email. Use the add-existing-account form instead.");
+    }
+    throw new Error("The account could not be created. Check the Supabase server key and Auth settings.");
+  }
+
+  try {
+    const { data: membershipId, error: membershipError } = await supabase.rpc("add_member_by_email", {
+      target_unit: input.data.unitId,
+      target_email: input.data.email,
+      target_title: input.data.title || null,
+    });
+    if (membershipError) throw new Error(membershipFailure(membershipError));
+
+    if (roleId) {
+      if (!membershipId) throw new Error("Membership was not returned by Supabase. The account will be removed for safety.");
+      const { error: roleError } = await supabase.from("role_assignments").insert({
+        membership_id: membershipId,
+        role_id: roleId,
+        assigned_by: actor.id,
+      });
+      if (roleError) throw new Error(membershipFailure(roleError));
+    }
+  } catch (error) {
+    const { error: cleanupError } = await admin.auth.admin.deleteUser(created.user.id);
+    if (cleanupError) {
+      throw new Error("Account creation reached Supabase, but membership setup failed and automatic cleanup did not finish. Ask the EXMO administrator to remove the unassigned account.");
+    }
+    throw error instanceof Error ? error : new Error("Membership setup failed; the new account was removed.");
+  }
+
+  revalidateMembershipViews();
+  return {
+    kind: "success" as const,
+    message: "Account and membership created. Share this temporary password privately; it will not be emailed.",
+    email: input.data.email,
+    temporaryPassword,
+  };
 }
 
 export async function assignRole(formData: FormData) {

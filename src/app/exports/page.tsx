@@ -9,7 +9,7 @@ export const instant = false;
 const exports = [
   ["projects", "Projects", "Project status, priority, and dates."],
   ["tasks", "Tasks", "Task status, progress, unit, and due date. Assignee identities are omitted."],
-  ["meetings", "Committee meeting reports", "Meeting schedule and summary; individual attendance and Drive links are omitted."],
+  ["meetings", "Committee meeting reports", "Meeting schedule and summary; related Drive links are omitted."],
   ["incidents", "Incident register", "Incident type, severity, workflow status, and key timestamps. Descriptions and contacts are omitted."],
   ["reports", "Weekly reports", "Unit reporting periods, summary, blockers, and next priorities."],
 ] as const;

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { io } from "next/cache";
 import { redirect } from "next/navigation";
-import { Bell, CalendarDays, CheckSquare, CircleHelp, FolderKanban, LogOut, Network, Search } from "lucide-react";
+import { Bell, CalendarDays, CheckSquare, CircleHelp, FolderKanban, LogOut, Network } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { signOut } from "@/app/login/actions";
@@ -19,12 +19,12 @@ export default async function Home() {
   if (!user) redirect("/login");
 
   const today = new Date().toISOString().slice(0, 10);
-  const [profileResult, eventsResult, taskResult, overdueResult, projectResult, notificationResult, meetingsResult, activityResult] = await Promise.all([
+  const [profileResult, eventsResult, taskResult, overdueResult, milestoneResult, notificationResult, meetingsResult, activityResult] = await Promise.all([
     supabase.from("profiles").select("full_name").eq("id", user.id).maybeSingle(),
     supabase.from("event_editions").select("id,name,year,phase", { count: "exact" }).eq("is_archived", false).order("year", { ascending: false }).order("created_at", { ascending: false }).limit(1),
     supabase.from("tasks").select("id", { count: "exact", head: true }).neq("status", "completed").neq("status", "cancelled"),
     supabase.from("tasks").select("id", { count: "exact", head: true }).lt("due_on", today).neq("status", "completed").neq("status", "cancelled"),
-    supabase.from("projects").select("id", { count: "exact", head: true }).neq("status", "archived"),
+    supabase.from("milestones").select("id", { count: "exact", head: true }).is("completed_at", null),
     supabase.from("notifications").select("id", { count: "exact", head: true }).is("read_at", null),
     supabase.from("committee_meetings").select("id,title,meeting_at,meeting_timezone,organizational_unit_id").gte("meeting_at", new Date().toISOString()).order("meeting_at", { ascending: true }).limit(3),
     supabase.from("audit_logs").select("id,entity_type,action,created_at").order("created_at", { ascending: false }).limit(5),
@@ -43,7 +43,7 @@ export default async function Home() {
     eventsResult.error && "event edition",
     taskResult.error && "task totals",
     overdueResult.error && "overdue tasks",
-    projectResult.error && "project totals",
+    milestoneResult.error && "milestone totals",
     notificationResult.error && "notifications",
     meetingsResult.error && "meetings",
     activityResult.error && "recent activity",
@@ -59,7 +59,7 @@ export default async function Home() {
       <nav aria-label="Main navigation" className="sticky top-0 z-20 flex gap-2 overflow-x-auto border-b border-slate-200 bg-white px-4 py-2 lg:hidden">{mobileLinks.map(([label, href]) => <Link key={href} href={href} className={`shrink-0 rounded-full px-3 py-2 text-xs font-medium ${href === "/" ? "bg-teal-50 text-teal-900" : "text-slate-600 hover:bg-slate-50"}`}>{label}</Link>)}</nav>
       <header className="flex h-[68px] items-center justify-between border-b border-slate-200 bg-white px-5 sm:px-8">
         <div className="flex items-center gap-2 text-sm text-slate-500">Workspace <span>/</span> <span className="font-medium text-slate-800">Executive overview</span></div>
-        <div className="flex items-center gap-3"><Link href="/search" aria-label="Search records" title="Search records" className="hidden rounded-lg p-2 text-slate-500 hover:bg-slate-100 sm:block"><Search size={18}/></Link><Link href="/notifications" aria-label={`Notifications, ${notificationResult.count ?? 0} unread`} title="Notifications" className="relative rounded-lg p-2 text-slate-500 hover:bg-slate-100"><Bell size={18}/>{(notificationResult.count ?? 0)>0&&<span className="absolute right-1 top-1 size-2 rounded-full bg-orange-500"/>}</Link><span className="hidden h-7 border-l border-slate-200 sm:block"/><span className="grid size-9 place-items-center rounded-full bg-teal-100 text-sm font-semibold text-teal-900">{greeting.slice(0,1).toUpperCase()}</span><span className="hidden text-sm font-medium sm:block">{greeting}</span><form action={signOut}><button title="Sign out" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><LogOut size={17}/></button></form></div>
+        <div className="flex items-center gap-3">{/* Search records shortcut is deferred until a future release. */}<Link href="/notifications" aria-label={`Notifications, ${notificationResult.count ?? 0} unread`} title="Notifications" className="relative rounded-lg p-2 text-slate-500 hover:bg-slate-100"><Bell size={18}/>{(notificationResult.count ?? 0)>0&&<span className="absolute right-1 top-1 size-2 rounded-full bg-orange-500"/>}</Link><span className="hidden h-7 border-l border-slate-200 sm:block"/><span className="grid size-9 place-items-center rounded-full bg-teal-100 text-sm font-semibold text-teal-900">{greeting.slice(0,1).toUpperCase()}</span><span className="hidden text-sm font-medium sm:block">{greeting}</span><form action={signOut}><button title="Sign out" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><LogOut size={17}/></button></form></div>
       </header>
       <div className="mx-auto max-w-[1500px] px-5 py-8 sm:px-8">
         <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-sm text-slate-500">{new Intl.DateTimeFormat("en",{weekday:"long",month:"long",day:"numeric",year:"numeric"}).format(new Date())}</p><h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-950">Good day, {greeting}</h1><p className="mt-1 text-sm text-slate-500">Your event workspace at a glance.</p></div></div>
@@ -67,7 +67,7 @@ export default async function Home() {
         {!event&&<section className="mt-7 rounded-2xl border border-dashed border-slate-300 bg-white p-8"><div className="grid size-11 place-items-center rounded-xl bg-teal-50 text-teal-900"><Network size={21}/></div><h2 className="mt-4 text-lg font-semibold">Your EXMO workspace is ready for setup</h2><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">No active event edition is available to your account yet. An administrator must apply the database migration, create EXMO ’27, then assign your organization membership. Dashboard totals appear only after real records are entered.</p><Link href="/login" className="mt-5 inline-block text-sm font-semibold text-teal-800">Review account setup →</Link></section>}
         {event&&<><div className="mt-7 rounded-xl border border-slate-200 bg-white px-5 py-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Current event edition</p><p className="mt-1 font-semibold">{event.name} ’{String(event.year).slice(-2)}</p></div><span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium capitalize text-slate-600">{event.phase.replaceAll("_"," ")}</span></div></div>
         <section className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{([
-          { title: "Active projects", value: projectResult.error ? "—" : projectResult.count ?? 0, href: "/projects", detail: "Across your visible event workspace", Icon: FolderKanban },
+          { title: "Open milestones", value: milestoneResult.error ? "—" : milestoneResult.count ?? 0, href: "/milestones", detail: "Delivery checkpoints awaiting completion", Icon: FolderKanban },
           { title: "Open tasks", value: taskResult.error ? "—" : taskResult.count ?? 0, href: "/my-tasks", detail: "Tasks not yet completed", Icon: CheckSquare },
           { title: "Overdue tasks", value: overdueResult.error ? "—" : overdue, href: "/my-tasks", detail: "Calculated from due dates", Icon: CalendarDays },
           { title: "Unread notifications", value: notificationResult.error ? "—" : notificationResult.count ?? 0, href: "/notifications", detail: "Requires your attention", Icon: Bell },
