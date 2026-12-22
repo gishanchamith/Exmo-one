@@ -31,7 +31,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
     ]);
     missingModules = [meetings, requests, risks, incidents, sessions].some((result) => result.error?.code === "42P01");
     items = [
-      ...(projects.data ?? []).map((row) => ({ id: row.id, title: row.name, detail: `Project · ${row.status.replaceAll("_", " ")}`, href: `/projects/${row.id}`, group: "Projects", updatedAt: row.updated_at })),
+      ...(projects.data ?? []).map((row) => ({ id: row.id, title: row.name, detail: `Project · ${row.status.replaceAll("_", " ")}`, href: "/projects", group: "Projects", updatedAt: row.updated_at })),
       ...(tasks.data ?? []).map((row) => ({ id: row.id, title: row.title, detail: `Task · ${row.status.replaceAll("_", " ")}`, href: `/tasks`, group: "Tasks", updatedAt: row.updated_at })),
       ...(meetings.data ?? []).map((row) => ({ id: row.id, title: row.title, detail: `Committee meeting · ${new Date(row.meeting_at).toLocaleDateString()}`, href: `/meetings/${row.id}`, group: "Meetings", updatedAt: row.meeting_at })),
       ...(requests.data ?? []).map((row) => ({ id: row.id, title: row.title, detail: `Request · ${row.status.replaceAll("_", " ")}`, href: `/requests/${row.id}`, group: "Requests", updatedAt: row.updated_at })),

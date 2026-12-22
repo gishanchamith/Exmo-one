@@ -4,6 +4,12 @@ const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
+  async redirects() {
+    return [
+      // Project detail pages were retired; keep old links working.
+      { source: "/projects/:id", destination: "/projects", permanent: false },
+    ];
+  },
   async headers() {
     return [{
       source: "/:path*",
