@@ -47,6 +47,8 @@ export async function createCoordinationRequest(formData: FormData) {
   if (error) throw new Error("Request could not be submitted. Check requesting-unit management permission.");
   revalidatePath("/requests");
   revalidatePath("/departments");
+  revalidatePath("/projects");
+  revalidatePath("/notifications");
 }
 
 export async function updateCoordinationRequestStatus(formData: FormData) {
@@ -62,6 +64,7 @@ export async function updateCoordinationRequestStatus(formData: FormData) {
   revalidatePath(`/requests/${input.data.requestId}`);
   revalidatePath("/departments");
   revalidatePath("/projects");
+  revalidatePath("/notifications");
 }
 
 export async function addRequestComment(formData: FormData) {
@@ -82,6 +85,7 @@ export async function assignRequestApprover(formData: FormData) {
   const { error } = await supabase.from("request_approvals").insert({ request_id: input.data.requestId, approver_membership_id: input.data.membershipId });
   if (error) throw new Error("Approver could not be assigned. Check the receiving unit's review permission.");
   revalidatePath(`/requests/${input.data.requestId}`);
+  revalidatePath("/notifications");
 }
 
 export async function decideRequestApproval(formData: FormData) {
@@ -210,6 +214,7 @@ export async function submitWeeklyReport(formData: FormData) {
   revalidatePath("/reports");
   revalidatePath(`/reports/${report.id}`);
   revalidatePath("/departments");
+  revalidatePath("/projects");
 }
 
 export async function updateWeeklyReportDraft(formData: FormData) {
@@ -234,4 +239,5 @@ export async function reviewWeeklyReport(formData: FormData) {
   if (error || !updated) throw new Error("Report review could not be saved. Check that you review this unit or are an executive reviewer.");
   revalidatePath("/reports");
   revalidatePath(`/reports/${input.data.id}`);
+  revalidatePath("/departments");
 }

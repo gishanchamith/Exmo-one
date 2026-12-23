@@ -36,6 +36,7 @@ export async function createMilestone(formData: FormData) {
   if (error) throw new Error("Milestone could not be saved. Check committee management permission.");
   revalidatePath("/milestones");
   revalidatePath("/projects");
+  revalidatePath("/departments");
   revalidatePath("/");
 }
 
@@ -53,5 +54,6 @@ export async function toggleMilestone(formData: FormData) {
   if (error || !saved) throw new Error("Milestone could not be updated. Committee management permission may be required.");
   revalidatePath("/milestones");
   revalidatePath("/projects");
+  revalidatePath("/departments");
   revalidatePath("/");
 }

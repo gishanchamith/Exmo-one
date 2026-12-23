@@ -69,7 +69,7 @@ drop policy if exists "unit members read weekly reports" on public.weekly_report
 drop policy if exists "committee branch members and report executives read weekly reports" on public.weekly_reports;
 create policy "committee branch members and report executives read weekly reports"
   on public.weekly_reports for select to authenticated using (
-    app_private.has_event_permission(event_edition_id, 'reports.read_all')
+    app_private.can_read_all_weekly_reports(event_edition_id)
     or app_private.is_weekly_report_branch_member(event_edition_id, organizational_unit_id)
   );
 

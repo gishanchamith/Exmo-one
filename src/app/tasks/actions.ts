@@ -15,6 +15,10 @@ const taskInput = z.object({
   reviewerId: z.string().uuid().optional(),
 }).refine((value) => !value.requiresReview || Boolean(value.reviewerId && value.reviewerId !== value.ownerId), "Choose a different reviewer for tasks that require review.");
 
+function refreshTaskViews() {
+  for (const path of ["/tasks", "/my-tasks", "/notifications", "/departments", "/projects", "/"]) revalidatePath(path);
+}
+
 export async function createTask(formData: FormData) {
   const supabase = await createClient();
   if (!supabase) throw new Error("Supabase is not configured.");
@@ -45,11 +49,7 @@ export async function createTask(formData: FormData) {
     reviewer_id: parsed.data.requiresReview ? parsed.data.reviewerId : null,
   });
   if (error) throw new Error("Task could not be saved. Check unit access and migration status.");
-  revalidatePath("/tasks");
-  revalidatePath("/my-tasks");
-  revalidatePath("/");
-  revalidatePath("/projects");
-  revalidatePath("/departments");
+  refreshTaskViews();
 }
 
 export async function completeTask(formData: FormData) {
@@ -66,11 +66,7 @@ export async function completeTask(formData: FormData) {
   }
   const { data: saved, error } = await supabase.from("tasks").update({ status: "completed", progress: 100, completed_at: new Date().toISOString() }).eq("id", task.id).eq("status",task.status).select("id").maybeSingle();
   if (error || !saved) throw new Error("Task could not be updated.");
-  revalidatePath("/tasks");
-  revalidatePath("/my-tasks");
-  revalidatePath("/");
-  revalidatePath("/projects");
-  revalidatePath("/departments");
+  refreshTaskViews();
 }
 
 async function updateOwnedTask(taskId: string, status: "in_progress" | "submitted_for_review") {
@@ -84,8 +80,7 @@ async function updateOwnedTask(taskId: string, status: "in_progress" | "submitte
   if (status === "submitted_for_review" && (task.status !== "in_progress" || !task.requires_review || !task.reviewer_id)) throw new Error("This task is not ready for review.");
   const { data: saved, error } = await supabase.from("tasks").update({ status }).eq("id", task.id).eq("status",task.status).select("id").maybeSingle();
   if (error || !saved) throw new Error("Task could not be updated.");
-  revalidatePath("/tasks");
-  revalidatePath("/my-tasks");
+  refreshTaskViews();
 }
 
 export async function startTask(formData: FormData) {
@@ -109,6 +104,5 @@ export async function reviewTask(formData: FormData) {
   if(!task||task.reviewer_id!==user.id||task.status!=="submitted_for_review") throw new Error("This task is not awaiting your review.");
   const {data:saved,error}=await supabase.from("tasks").update({status:input.data.decision}).eq("id",task.id).eq("status","submitted_for_review").select("id").maybeSingle();
   if(error || !saved) throw new Error("Review decision could not be saved.");
-  revalidatePath("/tasks");
-  revalidatePath("/my-tasks");
+  refreshTaskViews();
 }

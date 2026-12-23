@@ -29,7 +29,7 @@ test("weekly report access is restricted to a committee branch and global leader
   const migration = read("supabase/migrations/20261223120000_weekly_reports_scope_and_summary.sql");
   const policyTest = read("supabase/tests/phase17_weekly_report_visibility_test.sql");
   assert.match(migration, /create or replace function app_private\.is_weekly_report_branch_member/);
-  assert.match(migration, /app_private\.has_event_permission\(event_edition_id, 'reports\.read_all'\)/);
+  assert.match(migration, /app_private\.can_read_all_weekly_reports\(event_edition_id\)/);
   assert.match(migration, /app_private\.is_weekly_report_branch_member\(event_edition_id, organizational_unit_id\)/);
   assert.match(migration, /'Committee Head', 'Assistant Committee Head'/);
   assert.match(migration, /'Chairperson', 'Vice Chairperson', 'Executive Officer'/);

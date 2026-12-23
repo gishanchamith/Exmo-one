@@ -1,93 +1,94 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
-import { Building2, CalendarDays, CheckCircle2, CircleAlert, ClipboardList, FileBarChart2, Users } from "lucide-react";
-import { createClient } from "@/lib/supabase/server";
+import { ArrowRight, Flag, Users } from "lucide-react";
+import { committeeWork } from "@/lib/committee-work";
+import { completionRate, type CommitteeDelivery } from "@/lib/committee-delivery";
+import { dateLabel } from "@/lib/workspace-date";
 
 export const instant = false;
 
-type CommitteeProgress = {
-  event_edition_id: string;
-  committee_unit_id: string;
-  committee_name: string;
-  active_member_count: number;
-  active_volunteer_count: number;
-  task_count: number;
-  completed_task_count: number;
-  overdue_task_count: number;
-  blocked_task_count: number;
-  open_request_count: number;
-  latest_report_on: string | null;
-  latest_report_status: string | null;
-};
-type CommitteeVolunteerCount = { event_edition_id: string; committee_unit_id: string; active_volunteer_count: number };
-
-export default async function DepartmentsPage() {
-  const supabase = await createClient();
-  if (!supabase) redirect("/login");
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) redirect("/login");
-  const { data: memberships, error: membershipsError } = await supabase.from("memberships").select("event_edition_id,organizational_unit_id,is_active").eq("user_id", user.id).eq("is_active", true);
-  const eventIds = [...new Set((memberships ?? []).map((item) => item.event_edition_id))];
-  const empty = "00000000-0000-0000-0000-000000000000";
-  const { data: units, error: unitsError } = await supabase.from("organizational_units").select("id,event_edition_id,parent_id,name,unit_type,is_active").in("event_edition_id", eventIds.length ? eventIds : [empty]).order("name");
-  const [requestResult, riskResult, reportResult, progressResult, volunteerProgressResult] = await Promise.all([
-    supabase.from("coordination_requests").select("id,requesting_unit_id,receiving_unit_id,status").limit(1000),
-    supabase.from("risks_and_issues").select("id,organizational_unit_id,status,severity,risk_score").limit(1000),
-    supabase.from("weekly_reports").select("id,organizational_unit_id,status,period_end").limit(1000),
-    supabase.rpc("get_committee_progress_summary"),
-    supabase.rpc("get_committee_volunteer_summary"),
-  ]);
-  const requests = requestResult.data ?? [];
-  const risks = riskResult.data ?? [];
-  const reports = reportResult.data ?? [];
-  const committeeProgress = (progressResult.data ?? []) as CommitteeProgress[];
-  const volunteerCounts = new Map(((volunteerProgressResult.data ?? []) as CommitteeVolunteerCount[]).map((item) => [`${item.event_edition_id}:${item.committee_unit_id}`, item.active_volunteer_count]));
-  const children = new Map<string, typeof units>();
-  for (const unit of units ?? []) {
-    const key = unit.parent_id ?? "root";
-    children.set(key, [...(children.get(key) ?? []), unit]);
+export default async function DepartmentsPage({ searchParams }: PageProps<"/departments">) {
+  const { view: selection, sort: order } = await searchParams;
+  const view = selection === "mine" || selection === "attention" ? selection : "all";
+  const sort = order === "completion" || order === "overdue" ? order : "name";
+  const { supabase, edition, eventId, units, activeMemberships, can, error } = await committeeWork();
+  const result = await supabase.rpc("get_committee_delivery_summary", { target_event: eventId });
+  const teams: CommitteeDelivery[] = result.data ?? [];
+  const needsAttention = (team: CommitteeDelivery) => team.overdue_task_count > 0 || team.overdue_milestone_count > 0 || team.blocked_task_count > 0;
+  const displayed = teams.filter(team => view === "all" || (view === "mine" ? team.my_committee : needsAttention(team)));
+  displayed.sort((a, b) => {
+    const primary = sort === "completion" ? (completionRate(b) ?? -1) - (completionRate(a) ?? -1)
+      : sort === "overdue" ? b.overdue_task_count + b.overdue_milestone_count - a.overdue_task_count - a.overdue_milestone_count : 0;
+    return primary || a.committee_name.localeCompare(b.committee_name);
+  });
+  const membershipUnitIds = new Set(activeMemberships.map(member => member.organizational_unit_id));
+  const branchUnits = new Map<string, typeof units>();
+  for (const unit of units) {
+    if (unit.parent_id) {
+      const siblings = branchUnits.get(unit.parent_id) ?? [];
+      siblings.push(unit);
+      branchUnits.set(unit.parent_id, siblings);
+    }
   }
+  function detailsFor(root: string) {
+    const visited = new Set<string>();
+    const queue = units.filter(unit => unit.id === root);
+    const visible: typeof units = [];
+    for (const unit of queue) {
+      if (visited.has(unit.id)) continue;
+      visited.add(unit.id);
+      if (membershipUnitIds.has(unit.id) || can(unit.id, "tasks.manage") || can(unit.id, "tasks.read")) visible.push(unit);
+      queue.push(...(branchUnits.get(unit.id) ?? []));
+    }
+    return visible;
+  }
+  const views = [{ value: "all", label: "All visible", count: teams.length },
+    { value: "mine", label: "My committees", count: teams.filter(team => team.my_committee).length },
+    { value: "attention", label: "Needs attention", count: teams.filter(needsAttention).length }];
 
-  function branch(parent: string | null, depth = 0): React.ReactNode {
-    return (children.get(parent ?? "root") ?? []).map((unit) => {
-      const unitRequests = requests.filter((request) => request.requesting_unit_id === unit.id || request.receiving_unit_id === unit.id);
-      const openRisks = risks.filter((risk) => risk.organizational_unit_id === unit.id && !["resolved", "closed"].includes(risk.status));
-      const latest = reports.filter((report) => report.organizational_unit_id === unit.id).sort((a, b) => b.period_end.localeCompare(a.period_end))[0];
-      const inScope = (memberships ?? []).some((membership) => membership.organizational_unit_id === unit.id);
-      return <article key={unit.id} style={{ marginLeft: `${depth * 18}px` }} className="mb-2 rounded-xl border border-slate-200 bg-white p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-center gap-2"><Building2 size={17} className="text-teal-800"/><div><h2 className="font-semibold">{unit.name}</h2><p className="text-xs capitalize text-slate-500">{unit.unit_type.replaceAll("_", " ")}{!unit.is_active ? " · inactive" : ""}</p></div></div><span className={`rounded-full px-2.5 py-1 text-xs ${latest ? "bg-teal-50 text-teal-900" : "bg-amber-50 text-amber-900"}`}>{latest ? `Latest report ${latest.period_end}` : "No report submitted"}</span></div>
-        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4"><Metric icon={<ClipboardList size={14}/>} label="Open requests" value={unitRequests.filter((request) => !["completed", "rejected", "cancelled"].includes(request.status)).length}/><Metric icon={<CircleAlert size={14}/>} label="Open risks" value={openRisks.length}/><Metric icon={<FileBarChart2 size={14}/>} label="Reports" value={reports.filter((report) => report.organizational_unit_id === unit.id).length}/><Metric icon={<CheckCircle2 size={14}/>} label="Latest status" value={latest?.status ?? "—"}/></div>
-        {!inScope && <p className="mt-3 text-[11px] text-slate-400">Summary is visible through event governance access. Record details remain permission scoped.</p>}
-        {branch(unit.id, depth + 1)}
+  return <main className="min-h-screen bg-[#f5f7f8] px-5 py-8 sm:px-8"><div className="mx-auto max-w-6xl">
+    <header className="flex flex-wrap items-end justify-between gap-4">
+      <div><Link href="/projects" className="text-sm font-medium text-teal-800">{edition ? `${edition.name} ${edition.year}` : "EXMO"} overview</Link>
+        <h1 className="mt-2 text-2xl font-semibold">Committee Progress</h1>
+        <p className="mt-1 text-sm text-slate-600">Compare delivery across committees, including their subcommittees.</p></div>
+      <Link href="/reports" className="rounded-lg border bg-white px-3 py-2 text-sm">Weekly Reports</Link>
+    </header>
+    {(result.error || error) && <p role="alert" className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Committee progress could not be fully loaded. Refresh to try again.</p>}
+    <div className="mt-5 flex flex-wrap items-end justify-between gap-3">
+      <nav aria-label="Committee views" className="flex flex-wrap gap-2">{views.map(item => <Link key={item.value}
+        href={`/departments?view=${item.value}&sort=${sort}`} aria-current={item.value === view ? "page" : undefined}
+        className={`rounded-lg border px-3 py-2 text-sm ${item.value === view ? "border-teal-200 bg-teal-50 font-semibold text-teal-950" : "border-slate-200 bg-white"}`}>{item.label} ({item.count})</Link>)}</nav>
+      <form method="get" className="flex items-center gap-2 text-sm"><input type="hidden" name="view" value={view}/><label htmlFor="committee-sort" className="text-slate-600">Sort by</label><select id="committee-sort" name="sort" defaultValue={sort} className="rounded-lg border bg-white p-2"><option value="name">Committee</option><option value="completion">Task completion</option><option value="overdue">Overdue work</option></select><button className="rounded-lg border bg-white px-3 py-2">Apply</button></form>
+    </div>
+    <div className="mt-4 grid gap-4 lg:grid-cols-2">{displayed.map(team => {
+      const rate = completionRate(team);
+      const detailUnits = detailsFor(team.committee_unit_id);
+      return <article key={team.committee_unit_id} className="rounded-xl border border-slate-200 bg-white p-5">
+        <header className="flex flex-wrap items-start justify-between gap-2">
+          <h2 className="text-lg font-semibold">{team.committee_name}</h2>
+          {team.my_committee && <span className="rounded-full bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-900">My committee</span>}
+        </header>
+        <div className="mt-4 flex justify-between gap-3 text-sm"><span>{team.completed_task_count} of {team.task_count} tasks complete</span><span className="font-semibold">{rate === null ? "No tasks" : `${rate}%`}</span></div>
+        {rate !== null && <progress className="mt-2 h-2 w-full accent-teal-700" value={rate} max={100} aria-label={`${team.committee_name} task completion`}/>}
+        <dl className="mt-4 grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3 sm:grid-cols-3">
+          <Metric label="Overdue tasks" value={team.overdue_task_count} attention/>
+          <Metric label="Blocked tasks" value={team.blocked_task_count} attention/>
+          <Metric label="Open requests" value={team.open_request_count}/>
+          <Metric label="Milestones complete" value={`${team.completed_milestone_count}/${team.milestone_count}`}/>
+          <Metric label="Overdue milestones" value={team.overdue_milestone_count} attention/>
+          <Metric label="Latest weekly report" value={team.latest_report_on ? dateLabel(team.latest_report_on) : "Awaiting report"}/>
+        </dl>
+        <div className="mt-4 flex flex-wrap gap-4 text-xs text-slate-600"><span className="inline-flex items-center gap-1"><Users size={14}/>{team.active_member_count} active members</span><span>{team.active_volunteer_count} active volunteers</span>{team.latest_report_status && <span className="capitalize">Report {team.latest_report_status}</span>}</div>
+        {detailUnits.length > 0 && <details className="mt-4 border-t border-slate-100 pt-3">
+          <summary className="cursor-pointer text-sm font-medium text-teal-900">Open committee work</summary>
+          <ul className="mt-2 divide-y divide-slate-100">{detailUnits.map(unit => <li key={unit.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"><span>{unit.name}</span><span className="flex gap-3"><Link className="inline-flex items-center gap-1 text-teal-800" href={`/tasks?unit=${unit.id}`}>Tasks <ArrowRight size={12}/></Link><Link className="inline-flex items-center gap-1 text-teal-800" href={`/milestones?unit=${unit.id}`}><Flag size={12}/> Milestones</Link></span></li>)}</ul>
+        </details>}
       </article>;
-    });
-  }
-
-  return <main className="min-h-screen bg-[#f5f7f8] px-5 py-8 sm:px-8"><div className="mx-auto max-w-5xl">
-    <Link href="/" className="text-sm text-teal-800">← Dashboard</Link>
-    <div className="mt-4"><p className="text-sm text-slate-500">Committee coordination / Faculties &amp; departments</p><h1 className="mt-1 text-2xl font-semibold">Committee progress &amp; departments</h1><p className="mt-1 max-w-2xl text-sm text-slate-500">Committee heads and executive officers can compare team-level delivery, volunteer capacity, blockers, and reporting freshness. Counts are shared without exposing contact details or report narratives.</p></div>
-    {(membershipsError||unitsError)&&<div role="status" className="mt-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">The organization scope could not load. Check the foundation migrations and your active membership.</div>}
-    {(requestResult.error||riskResult.error||reportResult.error)&&<div role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Some committee indicators are unavailable. Check Phase 2 migrations and your unit permissions.</div>}
-    {progressResult.error&&<div role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Shared committee scorecards could not load. Check the HR committee progress migration and your role assignment.</div>}
-    {volunteerProgressResult.error&&<div role="status" className="mt-3 rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600">Cross-committee volunteer totals are not available yet. Apply the latest member and HR summary migration to include active secondary assignments.</div>}
-    {committeeProgress.length > 0 && <section className="mt-6">
-      <div className="mb-3 flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-semibold">Main committee scorecards</h2><p className="mt-1 text-xs text-slate-500">Task completion is shown as a rate so raw task volume does not turn into a team ranking.</p></div><span className="rounded-full bg-teal-50 px-3 py-1 text-xs font-medium text-teal-900">Shared team measures</span></div>
-      <div className="grid gap-4 lg:grid-cols-2">{committeeProgress.map((item) => {
-        const completionRate = item.task_count ? Math.round(item.completed_task_count / item.task_count * 100) : null;
-        const activeVolunteerCount = volunteerCounts.get(`${item.event_edition_id}:${item.committee_unit_id}`) ?? item.active_volunteer_count;
-        return <article key={`${item.event_edition_id}-${item.committee_unit_id}`} className="rounded-xl border border-slate-200 bg-white p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs text-slate-500">Committee</p><h3 className="mt-1 font-semibold">{item.committee_name}</h3></div><span className={`rounded-full px-2.5 py-1 text-xs ${item.latest_report_on ? "bg-teal-50 text-teal-900" : "bg-amber-50 text-amber-900"}`}>{item.latest_report_on ? `Report ${item.latest_report_on}` : "Report not submitted"}</span></div>
-          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3"><Metric icon={<Users size={14}/>} label="Active members" value={item.active_member_count}/><Metric icon={<Users size={14}/>} label="Active volunteer reach" value={activeVolunteerCount}/><Metric icon={<CheckCircle2 size={14}/>} label="Task completion" value={completionRate === null ? "No tasks" : `${completionRate}%`}/><Metric icon={<CalendarDays size={14}/>} label="Tracked tasks" value={item.task_count}/><Metric icon={<CircleAlert size={14}/>} label="Overdue / blocked" value={`${item.overdue_task_count} / ${item.blocked_task_count}`}/><Metric icon={<ClipboardList size={14}/>} label="Open unit requests" value={item.open_request_count}/></div>
-        </article>;
-      })}</div>
-      <p className="mt-3 text-[11px] leading-5 text-slate-500">These are unit-level indicators for planning and peer learning. They do not assess individual volunteers and are not a leaderboard.</p>
-    </section>}
-    {committeeProgress.length===0&&!progressResult.error&&<p className="mt-5 rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-500">Cross-committee scorecards are available to committee heads and executive officers. Unit details remain scoped to your memberships.</p>}
-    <section className="mt-7">{(units ?? []).length ? branch(null) : <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center"><Building2 size={28} className="mx-auto text-slate-300"/><h2 className="mt-3 font-semibold">No departments are visible</h2><p className="mt-1 text-sm text-slate-500">An active organization membership is needed to open unit workspaces.</p></div>}</section>
-    <div className="mt-5 flex flex-wrap gap-2"><Link href="/requests" className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm">Request register</Link><Link href="/risks" className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm">Risk register</Link><Link href="/reports" className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm">Weekly reports</Link></div>
+    })}</div>
+    {!result.error && !displayed.length && <p className="mt-4 rounded-xl border bg-white p-8 text-center text-sm text-slate-600">{view === "attention" && teams.length ? "No visible committees have blocked or overdue work." : view === "mine" && teams.length ? "You are viewing committee progress as event leadership." : "No committee scorecards are available for this view."}</p>}
+    <p className="mt-4 text-xs text-slate-500">Task completion counts finished work. An approved task counts as complete once its assignee closes it.</p>
   </div></main>;
 }
 
-function Metric({ icon, label, value }: { icon: React.ReactNode; label: string; value: string | number }) {
-  return <div className="rounded-lg bg-slate-50 px-3 py-2"><p className="flex items-center gap-1 text-[10px] text-slate-500">{icon}{label}</p><p className="mt-1 text-sm font-semibold capitalize">{value}</p></div>;
+function Metric({ label, value, attention }: { label: string; value: string | number; attention?: boolean }) {
+  return <div><dt className="text-xs text-slate-600">{label}</dt><dd className={`mt-1 text-sm font-semibold ${attention && Number(value) > 0 ? "text-rose-800" : "text-slate-900"}`}>{value}</dd></div>;
 }

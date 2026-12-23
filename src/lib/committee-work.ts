@@ -1,8 +1,10 @@
 import { redirect } from "next/navigation";
+import { io } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { asRows } from "@/lib/supabase/relations";
 
 export async function committeeWork() {
+  await io();
   const supabase = await createClient();
   if (!supabase) redirect("/login");
   const { data: { user } } = await supabase.auth.getUser();
@@ -17,7 +19,8 @@ export async function committeeWork() {
   const unitResult = await supabase.from("organizational_units").select("id,name,parent_id,unit_type,is_active,event_edition_id")
     .eq("event_edition_id", eventId).eq("is_active", true).order("name");
   const units = unitResult.data ?? [];
-  const activeMemberships = (memberships.data ?? []).filter(m => m.event_edition_id === eventId && (!m.ends_at || new Date(m.ends_at) > new Date()));
+  const now = new Date();
+  const activeMemberships = (memberships.data ?? []).filter(m => m.event_edition_id === eventId && (!m.ends_at || new Date(m.ends_at) > now));
   const direct = new Map(activeMemberships.map(m => [m.organizational_unit_id, asRows(m.role_assignments)
     .flatMap(a => asRows(a.roles)).flatMap(r => Array.isArray(r.permissions) ? r.permissions as string[] : [])]));
   const byId = new Map(units.map(u => [u.id, u]));
