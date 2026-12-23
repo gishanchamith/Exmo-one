@@ -209,7 +209,7 @@ export async function submitWeeklyReport(formData: FormData) {
     requests: { outgoing_open: outgoingRequests.count ?? 0, incoming_open: incomingRequests.count ?? 0 },
   };
   if ([total, completed, inProgress, blocked, overdue, openRisks, outgoingRequests, incomingRequests].some((result) => result.error)) throw new Error("Could not create the report snapshot. Check that Phase 2 migrations are applied.");
-  const { data: updated, error } = await supabase.from("weekly_reports").update({ status: "submitted", submitted_at: new Date().toISOString(), metric_snapshot: metricSnapshot, updated_at: new Date().toISOString() }).eq("id", report.id).select("id").maybeSingle();
+  const { data: updated, error } = await supabase.from("weekly_reports").update({ status: "submitted", submitted_at: new Date().toISOString(), metric_snapshot: metricSnapshot, updated_at: new Date().toISOString() }).eq("id", report.id).eq("status", "draft").select("id").maybeSingle();
   if (error || !updated) throw new Error("Report submission failed. Check your report permission.");
   revalidatePath("/reports");
   revalidatePath(`/reports/${report.id}`);

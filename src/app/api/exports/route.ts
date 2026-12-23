@@ -27,15 +27,17 @@ export async function GET(request: Request) {
     incidents: { file: "exmo-incidents.csv", headers: ["id", "event_edition_id", "organizational_unit_id", "incident_type", "severity", "status", "title", "occurred_at", "reported_at", "resolved_at"] },
     reports: { file: "exmo-weekly-reports.csv", headers: ["id", "event_edition_id", "organizational_unit_id", "period_start", "period_end", "status", "summary", "blockers", "priorities_next_week"] },
   };
-  const schema = kind ? schemas[kind] : undefined;
+  const schema = kind && Object.hasOwn(schemas, kind) ? schemas[kind] : undefined;
   if (!schema) return Response.json({ error: "Choose a supported export type." }, { status: 400, headers: { "Cache-Control": "private, no-store" } });
   const supabase = await createClient();
   if (!supabase) return Response.json({ error: "Supabase is not configured." }, { status: 503, headers: { "Cache-Control": "private, no-store" } });
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return Response.json({ error: "Sign in is required." }, { status: 401, headers: { "Cache-Control": "private, no-store" } });
 
+  const now = new Date().toISOString();
   const { data: memberships, error: membershipError } = await supabase.from("memberships")
-    .select("event_edition_id,role_assignments(roles(permissions))").eq("user_id", user.id).eq("is_active", true);
+    .select("event_edition_id,role_assignments(roles(permissions))").eq("user_id", user.id).eq("is_active", true)
+    .lte("starts_at", now).or(`ends_at.is.null,ends_at.gt.${now}`);
   if (membershipError) return unavailable();
   const allowedEvents = [...new Set((memberships ?? []).filter((membership) =>
     asRows(membership.role_assignments).some((assignment) =>

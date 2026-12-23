@@ -88,7 +88,7 @@ export async function createMemberAccount(formData: FormData) {
     password: temporaryPassword,
     email_confirm: true,
     user_metadata: { full_name: input.data.fullName },
-    app_metadata: { must_change_password: true },
+    app_metadata: { must_change_password: true, exmo_provisioned: true },
   });
   if (createError || !created.user) {
     if (createError?.code === "email_exists" || createError?.status === 422) {

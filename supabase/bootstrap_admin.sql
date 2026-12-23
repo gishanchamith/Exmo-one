@@ -12,6 +12,15 @@ begin
     raise exception 'Replace bootstrap_user with the UUID of an existing Auth user';
   end if;
 
+  -- The first Auth user may have been created before the profile trigger.
+  insert into public.profiles(id,full_name,contact_email)
+  select u.id,coalesce(nullif(u.raw_user_meta_data->>'full_name',''),split_part(coalesce(u.email,'Chairperson'),'@',1)),u.email
+  from auth.users u where u.id=bootstrap_user and u.email_confirmed_at is not null
+  on conflict (id) do nothing;
+  if not exists(select 1 from auth.users where id=bootstrap_user and email_confirmed_at is not null) then
+    raise exception 'The bootstrap Auth account must exist and have a confirmed email';
+  end if;
+
   select id into strict event_id
   from public.event_editions where name = 'EXMO' and year = 2027;
   select id into strict executive_unit_id

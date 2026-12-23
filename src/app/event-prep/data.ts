@@ -7,26 +7,49 @@ export async function getEventPrepContext() {
   if (!supabase) redirect("/login");
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/login");
-  const { data: memberships, error: membershipError } = await supabase.from("memberships")
+  const now = new Date().toISOString();
+  const { data, error: membershipError } = await supabase.from("memberships")
     .select("id,event_edition_id,organizational_unit_id,is_active,role_assignments(roles(name,permissions))")
-    .eq("user_id", user.id).eq("is_active", true);
-  const eventIds = [...new Set((memberships ?? []).map((item) => item.event_edition_id))];
-  const unitIds = [...new Set((memberships ?? []).map((item) => item.organizational_unit_id))];
-  const permissionsByUnit = new Map<string, string[]>();
-  for (const membership of memberships ?? []) {
-    const permissions = asRows(membership.role_assignments).flatMap((assignment) => asRows(assignment.roles))
-      .flatMap((role) => Array.isArray(role.permissions) ? role.permissions : []);
-    permissionsByUnit.set(membership.organizational_unit_id, [...(permissionsByUnit.get(membership.organizational_unit_id) ?? []), ...permissions]);
+    .eq("user_id", user.id).eq("is_active", true).lte("starts_at",now).or(`ends_at.is.null,ends_at.gt.${now}`);
+  const memberships = data ?? [];
+  const eventIds = [...new Set(memberships.map(item => item.event_edition_id))];
+  const unitResult = eventIds.length ? await supabase.from("organizational_units")
+    .select("id,event_edition_id,name,unit_type,parent_id,is_active").in("event_edition_id",eventIds).order("name")
+    : { data: [], error: null };
+  const units = unitResult.data ?? [];
+  const byId = new Map(units.map(unit => [unit.id, unit]));
+  const direct = new Map<string, Set<string>>();
+  const executive = new Map<string, Set<string>>();
+  for (const membership of memberships) {
+    const unit = byId.get(membership.organizational_unit_id);
+    if (!unit?.is_active) continue;
+    const permissions = asRows(membership.role_assignments).flatMap(a => asRows(a.roles))
+      .flatMap(role => Array.isArray(role.permissions) ? role.permissions as string[] : []);
+    direct.set(unit.id, new Set([...(direct.get(unit.id) ?? []), ...permissions]));
+    if (unit.unit_type === "executive") {
+      executive.set(unit.event_edition_id, new Set([...(executive.get(unit.event_edition_id) ?? []), ...permissions]));
+    }
   }
-  const eventWideManager = (memberships ?? []).some((membership) => asRows(membership.role_assignments).some((assignment) => asRows(assignment.roles).some((role) => ["Chairperson", "Vice Chairperson", "Executive Officer"].includes(role.name ?? ""))));
-  const unitResult = eventWideManager
-    ? await supabase.from("organizational_units").select("id,event_edition_id,name,unit_type,is_active").in("event_edition_id", eventIds.length ? eventIds : ["00000000-0000-0000-0000-000000000000"]).order("name")
-    : await supabase.from("organizational_units").select("id,event_edition_id,name,unit_type,is_active").in("id", unitIds.length ? unitIds : ["00000000-0000-0000-0000-000000000000"]).order("name");
-  const allUnits = unitResult.data ?? [];
-  if (eventWideManager) {
-    const eventPermissions = (memberships ?? []).flatMap((membership) => asRows(membership.role_assignments).flatMap((assignment) => asRows(assignment.roles)).filter((role) => ["Chairperson", "Vice Chairperson", "Executive Officer"].includes(role.name ?? "")).flatMap((role) => Array.isArray(role.permissions) ? role.permissions : []));
-    for (const unit of allUnits) permissionsByUnit.set(unit.id, [...(permissionsByUnit.get(unit.id) ?? []), ...eventPermissions]);
+  const permissionsByUnit = new Map<string,string[]>();
+  for (const unit of units.filter(unit => unit.is_active)) {
+    const permissions = new Set(executive.get(unit.event_edition_id) ?? []);
+    const visited = new Set<string>();
+    let current = byId.get(unit.id);
+    while (current?.is_active && !visited.has(current.id)) {
+      visited.add(current.id);
+      for (const permission of direct.get(current.id) ?? []) permissions.add(permission);
+      current = current.parent_id ? byId.get(current.parent_id) : undefined;
+    }
+    permissionsByUnit.set(unit.id,[...permissions]);
   }
-  const reportableUnitIds = [...permissionsByUnit].filter(([, permissions]) => permissions.includes("incidents.report") || permissions.includes("operations.manage")).map(([id]) => id);
-  return { supabase, user, memberships: memberships ?? [], membershipError, eventIds, units: allUnits, unitError: unitResult.error, permissionsByUnit, manageableUnitIds: [...permissionsByUnit].filter(([, permissions]) => permissions.includes("eventprep.manage")).map(([id]) => id), peopleManageableUnitIds: [...permissionsByUnit].filter(([, permissions]) => permissions.includes("people.manage")).map(([id]) => id), operationsUnitIds: [...permissionsByUnit].filter(([, permissions]) => permissions.includes("operations.manage")).map(([id]) => id), reportableUnitIds, eventWideManager };
+  const withPermission = (permission:string) => [...permissionsByUnit].filter(([,permissions]) => permissions.includes(permission)).map(([id])=>id);
+  const eventWide = (permission:string) => new Set([...executive].filter(([,permissions])=>permissions.has(permission)).map(([id])=>id));
+  return {
+    supabase,user,memberships,membershipError,eventIds,units,unitError:unitResult.error,permissionsByUnit,
+    manageableUnitIds:withPermission("eventprep.manage"),peopleManageableUnitIds:withPermission("people.manage"),
+    operationsUnitIds:withPermission("operations.manage"),
+    reportableUnitIds:[...new Set([...withPermission("incidents.report"),...withPermission("operations.manage")])],
+    eventWidePeopleIds:eventWide("people.manage"),eventWideAnnouncementIds:eventWide("announcements.publish"),
+    announcementUnitIds:withPermission("announcements.publish"),
+  };
 }

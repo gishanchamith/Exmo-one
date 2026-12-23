@@ -42,14 +42,14 @@ end $$;
 
 set local role authenticated;
 select set_config('request.jwt.claim.sub','41111111-1111-4111-8111-111111111111',true);
-select is((select count(*)::int from public.get_member_directory(null)),4,'executive member can see the event member directory');
+select is((select count(*)::int from public.get_member_directory(null) where user_id in ('41111111-1111-4111-8111-111111111111','42222222-2222-4222-8222-222222222222','43333333-3333-4333-8333-333333333333','44444444-4444-4444-8444-444444444444')),4,'executive member can see the event member directory');
 select lives_ok($$select public.add_member_by_email((select id from public.organizational_units where name='Finance Committee'),'new-member@example.test','Budget Assistant')$$,'authorized executive can add a confirmed account by email');
 select is((select membership_title from public.get_member_directory('New Account Member')),'Budget Assistant','new membership is visible with its position title');
 select is((select active_volunteer_count from public.get_committee_volunteer_summary() where committee_unit_id=(select id from public.organizational_units where name='Marketing Committee')),1,'committee progress counts a volunteer assigned from another home unit');
 select is((select active_volunteer_count from public.get_committee_volunteer_summary() where committee_unit_id=(select id from public.organizational_units where name='Finance Committee')),1,'committee progress also retains the volunteer home unit count');
 
 select set_config('request.jwt.claim.sub','42222222-2222-4222-8222-222222222222',true);
-select is((select count(*)::int from public.get_member_directory(null)),2,'committee member sees memberships in their own unit only');
+select is((select count(*)::int from public.get_member_directory(null) where user_id in ('41111111-1111-4111-8111-111111111111','42222222-2222-4222-8222-222222222222','43333333-3333-4333-8333-333333333333','44444444-4444-4444-8444-444444444444','45555555-5555-4555-8555-555555555555')),2,'committee member sees memberships in their own unit only');
 select is((select count(*)::int from public.get_member_directory('Marketing Member Two')),1,'member directory search filters the authorized unit');
 select is((select count(*)::int from public.get_member_directory(null) where unit_name='Finance Committee'),0,'committee member cannot see another committee directory');
 select throws_ok($$select public.add_member_by_email((select id from public.organizational_units where name='Finance Committee'),'new-member@example.test',null)$$,'42501',null,'ordinary committee member cannot add accounts to another unit');

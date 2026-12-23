@@ -13,14 +13,14 @@ Unified event management platform for EXMO.
 1. Install Node.js 22.18+ and npm.
 2. Run `npm install`.
 3. Copy `.env.example` to `.env.local` and fill in the Supabase project URL, publishable key, and server-only secret key.
-4. Apply every file in `supabase/migrations/` in filename order, using the Supabase SQL editor or the Supabase CLI.
-5. Run `supabase/seed.sql` to create the EXMO ’27 edition, initial committees, and role definitions.
-6. Create the first user in Supabase Auth, then replace the example UUID in `supabase/bootstrap_admin.sql` with that user's Auth id and run the script. It grants the first Chairperson membership so the app can be administered. Run this one-time bootstrap only for a trusted administrator.
+4. Disable public signups in the Supabase Auth settings. For a new project, create the first trusted administrator in Supabase Auth with a confirmed email before running the migrations.
+5. Apply every file in `supabase/migrations/` in filename order and run `supabase/seed.sql` to create the EXMO ’27 edition, initial committees, and role definitions.
+6. Replace the example UUID in `supabase/bootstrap_admin.sql` with the existing Auth administrator's id and run the script. It initializes the profile if needed and grants the first Chairperson membership.
 7. Sign in as the Chairperson and use Organization to add units. Create member logins, memberships, and permitted roles from Members.
 8. Configure Supabase Auth redirect URLs to include your local URL (`http://localhost:3000/**`) and deployed URL.
 9. Start with `npm run dev`.
 
-The sign-in page uses Supabase email/password authentication. Public self-registration is disabled. Dashboard metrics and activity are read from Postgres and reflect records visible to the signed-in user.
+The sign-in page uses Supabase email/password authentication. Public self-registration is disabled in the local configuration. The hosted database also enforces administrative provisioning through Auth app metadata. After applying the signup guard, create any additional accounts through Members. Dashboard metrics and activity reflect records visible to the signed-in user.
 
 ## Member account provisioning
 

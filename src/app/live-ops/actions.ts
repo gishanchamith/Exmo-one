@@ -40,8 +40,8 @@ export async function updateIncident(formData: FormData) {
   const input = z.object({ id: z.string().uuid(), status: z.enum(["reported", "acknowledged", "in_progress", "escalated", "resolved", "closed"]), severity: z.enum(["low", "moderate", "high", "critical"]), ownerId: z.union([z.string().uuid(), z.literal("")]).default(""), escalationLevel: z.coerce.number().int().min(0).max(5), response: z.string().trim().max(5000).default("") }).safeParse({ id: formData.get("id"), status: formData.get("status"), severity: formData.get("severity"), ownerId: formData.get("ownerId") ?? "", escalationLevel: formData.get("escalationLevel") || "0", response: formData.get("response") ?? "" });
   if (!input.success) throw new Error("Check the incident response details.");
   const { supabase } = await session();
-  const { error } = await supabase.from("operational_incidents").update({ status: input.data.status, severity: input.data.severity, owner_membership_id: input.data.ownerId || null, escalation_level: input.data.escalationLevel, response_notes: input.data.response, resolved_at: ["resolved", "closed"].includes(input.data.status) ? new Date().toISOString() : null, updated_at: new Date().toISOString() }).eq("id", input.data.id);
-  if (error) throw new Error("Incident update was rejected. Check workflow status and operations permission.");
+  const { data: updated, error } = await supabase.from("operational_incidents").update({ status: input.data.status, severity: input.data.severity, owner_membership_id: input.data.ownerId || null, escalation_level: input.data.escalationLevel, response_notes: input.data.response, resolved_at: ["resolved", "closed"].includes(input.data.status) ? new Date().toISOString() : null, updated_at: new Date().toISOString() }).eq("id", input.data.id).select("id").maybeSingle();
+  if (error || !updated) throw new Error("Incident update was rejected. Check workflow status and operations permission.");
   refreshOperations();
 }
 
@@ -74,8 +74,8 @@ export async function publishAnnouncement(formData: FormData) {
   const id = z.string().uuid().safeParse(formData.get("id"));
   if (!id.success) throw new Error("Invalid announcement.");
   const { supabase, user } = await session();
-  const { error } = await supabase.from("operational_announcements").update({ status: "published", published_by: user.id, published_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", id.data).eq("status", "draft");
-  if (error) throw new Error("Announcement could not be published.");
+  const { data: updated, error } = await supabase.from("operational_announcements").update({ status: "published", published_by: user.id, published_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", id.data).eq("status", "draft").select("id").maybeSingle();
+  if (error || !updated) throw new Error("Announcement could not be published.");
   refreshOperations();
 }
 
@@ -83,8 +83,8 @@ export async function withdrawAnnouncement(formData: FormData) {
   const id = z.string().uuid().safeParse(formData.get("id"));
   if (!id.success) throw new Error("Invalid announcement.");
   const { supabase } = await session();
-  const { error } = await supabase.from("operational_announcements").update({ status: "withdrawn", updated_at: new Date().toISOString() }).eq("id", id.data).eq("status", "published");
-  if (error) throw new Error("Announcement could not be withdrawn.");
+  const { data: updated, error } = await supabase.from("operational_announcements").update({ status: "withdrawn", updated_at: new Date().toISOString() }).eq("id", id.data).eq("status", "published").select("id").maybeSingle();
+  if (error || !updated) throw new Error("Announcement could not be withdrawn.");
   refreshOperations();
 }
 
@@ -105,8 +105,8 @@ export async function acceptHandover(formData: FormData) {
   const id = z.string().uuid().safeParse(formData.get("id"));
   if (!id.success) throw new Error("Invalid handover.");
   const { supabase, user } = await session();
-  const { error } = await supabase.from("operations_handovers").update({ status: "accepted", accepted_by: user.id, accepted_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", id.data).eq("status", "pending");
-  if (error) throw new Error("Only the incoming handover owner can accept this record.");
+  const { data: updated, error } = await supabase.from("operations_handovers").update({ status: "accepted", accepted_by: user.id, accepted_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", id.data).eq("status", "pending").select("id").maybeSingle();
+  if (error || !updated) throw new Error("Only the incoming handover owner can accept this record.");
   refreshOperations();
 }
 
@@ -136,8 +136,8 @@ export async function reviewOfflineFallback(formData: FormData) {
   const input = z.object({ id: z.string().uuid(), status: z.enum(["draft", "active", "retired"]) }).safeParse({ id: formData.get("id"), status: formData.get("status") });
   if (!input.success) throw new Error("Choose a valid fallback status.");
   const { supabase, user } = await session();
-  const { error } = await supabase.from("offline_fallbacks").update({ status: input.data.status, reviewed_by: input.data.status === "active" ? user.id : null, reviewed_at: input.data.status === "active" ? new Date().toISOString() : null, updated_by: user.id, updated_at: new Date().toISOString() }).eq("id", input.data.id);
-  if (error) throw new Error("Fallback instructions could not be updated.");
+  const { data: updated, error } = await supabase.from("offline_fallbacks").update({ status: input.data.status, reviewed_by: input.data.status === "active" ? user.id : null, reviewed_at: input.data.status === "active" ? new Date().toISOString() : null, updated_by: user.id, updated_at: new Date().toISOString() }).eq("id", input.data.id).select("id").maybeSingle();
+  if (error || !updated) throw new Error("Fallback instructions could not be updated.");
   refreshOperations();
 }
 
@@ -156,7 +156,7 @@ export async function updateReadinessCheck(formData: FormData) {
   const input = z.object({ id: z.string().uuid(), status: z.enum(["not_started", "in_progress", "ready", "blocked", "not_applicable"]), notes: z.string().trim().max(3000).default("") }).safeParse({ id: formData.get("id"), status: formData.get("status"), notes: formData.get("notes") ?? "" });
   if (!input.success) throw new Error("Choose a valid readiness status.");
   const { supabase, user } = await session();
-  const { error } = await supabase.from("event_readiness_checks").update({ status: input.data.status, notes: input.data.notes, updated_by: user.id, updated_at: new Date().toISOString() }).eq("id", input.data.id);
-  if (error) throw new Error("Readiness check could not be updated.");
+  const { data: updated, error } = await supabase.from("event_readiness_checks").update({ status: input.data.status, notes: input.data.notes, updated_by: user.id, updated_at: new Date().toISOString() }).eq("id", input.data.id).select("id").maybeSingle();
+  if (error || !updated) throw new Error("Readiness check could not be updated.");
   refreshOperations();
 }

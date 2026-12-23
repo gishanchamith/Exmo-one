@@ -100,10 +100,10 @@ export async function updateMeetingCalendarLink(formData: FormData) {
   }).safeParse({ meetingId: formData.get("meetingId"), calendarEventUrl: formData.get("calendarEventUrl") ?? "" });
   if (!parsed.success) throw new Error("Add a valid Google Calendar event link or leave it blank to remove the link.");
   const { supabase } = await getMeetingClient();
-  const { error } = await supabase.from("committee_meetings")
+  const { data, error } = await supabase.from("committee_meetings")
     .update({ google_calendar_event_url: parsed.data.calendarEventUrl || null, updated_at: new Date().toISOString() })
-    .eq("id", parsed.data.meetingId);
-  if (error) throw new Error("Google Calendar event link could not be saved.");
+    .eq("id", parsed.data.meetingId).select("id").maybeSingle();
+  if (error || !data) throw new Error("Google Calendar event link could not be saved.");
   revalidatePath(meetingPath(parsed.data.meetingId));
   revalidatePath("/meetings");
 }
@@ -114,10 +114,11 @@ export async function updateMeetingSummary(formData: FormData) {
   });
   if (!parsed.success) throw new Error("Check the meeting summary and try again.");
   const { supabase } = await getMeetingClient();
-  const { error } = await supabase.from("committee_meetings")
+  const { data, error } = await supabase.from("committee_meetings")
     .update({ summary: parsed.data.summary, updated_at: new Date().toISOString() })
-    .eq("id", parsed.data.meetingId);
-  if (error) throw new Error("Meeting summary could not be saved.");
+    .eq("id", parsed.data.meetingId).select("id").maybeSingle();
+  if (error || !data) throw new Error("Meeting summary could not be saved.");
+  revalidatePath("/meetings");
   revalidatePath(meetingPath(parsed.data.meetingId));
 }
 
@@ -178,12 +179,12 @@ export async function updateMeetingActionStatus(formData: FormData) {
   }).safeParse({ meetingId: formData.get("meetingId"), actionId: formData.get("actionId"), status: formData.get("status") });
   if (!parsed.success) throw new Error("Invalid meeting action status.");
   const { supabase } = await getMeetingClient();
-  const { error } = await supabase.from("meeting_action_items").update({
+  const { data, error } = await supabase.from("meeting_action_items").update({
     status: parsed.data.status,
     completed_at: parsed.data.status === "done" ? new Date().toISOString() : null,
     updated_at: new Date().toISOString(),
-  }).eq("id", parsed.data.actionId).eq("meeting_id", parsed.data.meetingId);
-  if (error) throw new Error("Action item could not be updated.");
+  }).eq("id", parsed.data.actionId).eq("meeting_id", parsed.data.meetingId).select("id").maybeSingle();
+  if (error || !data) throw new Error("Action item could not be updated.");
   revalidatePath(meetingPath(parsed.data.meetingId));
   revalidatePath("/meetings");
 }

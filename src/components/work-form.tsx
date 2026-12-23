@@ -30,11 +30,13 @@ export function WorkForm({ title, action, children, submitLabel = "Save" }: {
   return <>
     <button type="button" onClick={() => dialog.current?.showModal()} className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0c3544] px-4 text-sm font-medium text-white"><Plus size={16}/>{title}</button>
     <dialog ref={dialog} aria-label={title} onCancel={e => { if (pending) e.preventDefault(); }} className="m-auto max-h-[90dvh] w-[min(94vw,650px)] overflow-hidden rounded-xl bg-white p-0 shadow-xl backdrop:bg-slate-950/45">
-      <form onSubmit={submit} className="flex max-h-[90dvh] flex-col">
-        <header className="flex items-center justify-between border-b px-6 py-4"><h2 className="text-lg font-semibold">{title}</h2><button type="button" disabled={pending} aria-label="Close" onClick={() => dialog.current?.close()}><X size={20}/></button></header>
-        <fieldset disabled={pending} className="min-h-0 space-y-4 overflow-y-auto px-6 py-5">{children}</fieldset>
-        {error && <p role="alert" className="bg-amber-50 px-6 py-3 text-sm text-amber-900">{error}</p>}
-        <footer className="flex justify-end gap-3 border-t px-6 py-4"><button type="button" disabled={pending} onClick={() => dialog.current?.close()} className="rounded-lg border px-4 py-2 text-sm">Cancel</button><button disabled={pending} className="rounded-lg bg-[#0c3544] px-4 py-2 text-sm text-white disabled:opacity-50">{pending ? "Saving…" : submitLabel}</button></footer>
+      <form onSubmit={submit} className="flex max-h-[90dvh] min-h-0 flex-col overflow-hidden">
+        <header className="flex shrink-0 items-center justify-between border-b px-6 py-4"><h2 className="text-lg font-semibold">{title}</h2><button type="button" disabled={pending} aria-label="Close" onClick={() => dialog.current?.close()}><X size={20}/></button></header>
+        <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-6 py-5 [scrollbar-gutter:stable]">
+          <fieldset disabled={pending} className="min-w-0 space-y-4">{children}</fieldset>
+        </div>
+        {error && <p role="alert" className="shrink-0 bg-amber-50 px-6 py-3 text-sm text-amber-900">{error}</p>}
+        <footer className="flex shrink-0 justify-end gap-3 border-t px-6 py-4"><button type="button" disabled={pending} onClick={() => dialog.current?.close()} className="rounded-lg border px-4 py-2 text-sm">Cancel</button><button disabled={pending} className="rounded-lg bg-[#0c3544] px-4 py-2 text-sm text-white disabled:opacity-50">{pending ? "Saving…" : submitLabel}</button></footer>
       </form>
     </dialog>
   </>;

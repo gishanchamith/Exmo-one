@@ -59,8 +59,8 @@ export async function updateProgrammeSession(formData: FormData) {
   const input = z.object({ id: z.string().uuid(), status: z.enum(["draft", "confirmed", "live", "completed", "cancelled"]) }).safeParse({ id: formData.get("id"), status: formData.get("status") });
   if (!input.success) throw new Error("Choose a valid programme status.");
   const { supabase } = await session();
-  const { error } = await supabase.from("programme_sessions").update({ status: input.data.status, updated_at: new Date().toISOString() }).eq("id", input.data.id);
-  if (error) throw new Error("Programme status could not be updated.");
+  const { data: updated, error } = await supabase.from("programme_sessions").update({ status: input.data.status, updated_at: new Date().toISOString() }).eq("id", input.data.id).select("id").maybeSingle();
+  if (error || !updated) throw new Error("Programme status could not be updated.");
   eventPrepPaths("/");
 }
 
@@ -93,8 +93,8 @@ export async function updateResourceAllocation(formData: FormData) {
   const input = z.object({ id: z.string().uuid(), status: z.enum(["reserved", "issued", "returned", "cancelled"]) }).safeParse({ id: formData.get("id"), status: formData.get("status") });
   if (!input.success) throw new Error("Choose a valid allocation status.");
   const { supabase } = await session();
-  const { error } = await supabase.from("resource_allocations").update({ status: input.data.status, updated_at: new Date().toISOString() }).eq("id", input.data.id);
-  if (error) throw new Error("Allocation status could not be updated.");
+  const { data: updated, error } = await supabase.from("resource_allocations").update({ status: input.data.status, updated_at: new Date().toISOString() }).eq("id", input.data.id).select("id").maybeSingle();
+  if (error || !updated) throw new Error("Allocation status could not be updated.");
   eventPrepPaths();
 }
 
@@ -113,8 +113,8 @@ export async function updateExhibitor(formData: FormData) {
   const input = z.object({ id: z.string().uuid(), status: z.enum(["draft", "submitted", "under_review", "approved", "waitlisted", "rejected", "withdrawn"]), spaceId: z.union([z.string().uuid(), z.literal("")]).default(""), boothLabel: z.string().trim().max(80).default("") }).safeParse({ id: formData.get("id"), status: formData.get("status"), spaceId: formData.get("spaceId") ?? "", boothLabel: formData.get("boothLabel") ?? "" });
   if (!input.success) throw new Error("Choose a valid exhibitor status.");
   const { supabase } = await session();
-  const { error } = await supabase.from("exhibitors").update({ application_status: input.data.status, assigned_space_id: input.data.spaceId || null, booth_label: input.data.boothLabel, updated_at: new Date().toISOString() }).eq("id", input.data.id);
-  if (error) throw new Error("Exhibitor status or space could not be updated.");
+  const { data: updated, error } = await supabase.from("exhibitors").update({ application_status: input.data.status, assigned_space_id: input.data.spaceId || null, booth_label: input.data.boothLabel, updated_at: new Date().toISOString() }).eq("id", input.data.id).select("id").maybeSingle();
+  if (error || !updated) throw new Error("Exhibitor status or space could not be updated.");
   eventPrepPaths();
 }
 
@@ -133,8 +133,8 @@ export async function updateExhibitorReadinessItem(formData: FormData) {
   const input = z.object({ id: z.string().uuid(), status: z.enum(["not_started", "in_progress", "complete", "blocked", "not_applicable"]), notes: z.string().trim().max(2000).default("") }).safeParse({ id: formData.get("id"), status: formData.get("status"), notes: formData.get("notes") ?? "" });
   if (!input.success) throw new Error("Choose a valid readiness status.");
   const { supabase, user } = await session();
-  const { error } = await supabase.from("exhibitor_readiness_items").update({ status: input.data.status, notes: input.data.notes, updated_by: user.id, updated_at: new Date().toISOString() }).eq("id", input.data.id);
-  if (error) throw new Error("Readiness item could not be updated.");
+  const { data: updated, error } = await supabase.from("exhibitor_readiness_items").update({ status: input.data.status, notes: input.data.notes, updated_by: user.id, updated_at: new Date().toISOString() }).eq("id", input.data.id).select("id").maybeSingle();
+  if (error || !updated) throw new Error("Readiness item could not be updated.");
   eventPrepPaths();
 }
 
@@ -153,8 +153,8 @@ export async function updateVolunteerProfile(formData: FormData) {
   const input = z.object({ id: z.string().uuid(), isActive: z.enum(["true", "false"]), skills: z.array(z.string().trim().min(1).max(60)).max(24), interests: z.array(z.string().trim().min(1).max(60)).max(24), availabilityDays: z.array(z.enum(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "flexible"])).max(8), availabilityNotes: z.string().trim().max(1200).default(""), onboardingStatus: z.enum(["not_started", "in_progress", "complete", "waived"]), preferredContactMethod: z.enum(["email", "phone", "whatsapp", "none"]) }).safeParse({ id: formData.get("id"), isActive: formData.get("isActive"), skills: volunteerTags(formData.get("skills")), interests: volunteerTags(formData.get("interests")), availabilityDays: formData.getAll("availabilityDays").filter((value): value is string => typeof value === "string"), availabilityNotes: formData.get("availabilityNotes") ?? "", onboardingStatus: formData.get("onboardingStatus"), preferredContactMethod: formData.get("preferredContactMethod") });
   if (!input.success) throw new Error("Check the volunteer HR details.");
   const { supabase } = await session();
-  const { error } = await supabase.from("volunteer_profiles").update({ is_active: input.data.isActive === "true", skills: input.data.skills, interests: input.data.interests, availability_days: input.data.availabilityDays, availability_notes: input.data.availabilityNotes, onboarding_status: input.data.onboardingStatus, preferred_contact_method: input.data.preferredContactMethod, updated_at: new Date().toISOString() }).eq("id", input.data.id);
-  if (error) throw new Error("Volunteer HR details could not be updated.");
+  const { data: updated, error } = await supabase.from("volunteer_profiles").update({ is_active: input.data.isActive === "true", skills: input.data.skills, interests: input.data.interests, availability_days: input.data.availabilityDays, availability_notes: input.data.availabilityNotes, onboarding_status: input.data.onboardingStatus, preferred_contact_method: input.data.preferredContactMethod, updated_at: new Date().toISOString() }).eq("id", input.data.id).select("id").maybeSingle();
+  if (error || !updated) throw new Error("Volunteer HR details could not be updated.");
   eventPrepPaths("/departments");
 }
 
@@ -219,15 +219,15 @@ export async function updateVolunteerTrainingRecord(formData: FormData) {
   if (input.data.dueOn && input.data.dueOn < current.assigned_on) throw new Error("Training due date cannot be before its assigned date.");
   const completedOn = input.data.status === "complete" ? input.data.completedOn || new Date().toISOString().slice(0, 10) : null;
   if (completedOn && completedOn < current.assigned_on) throw new Error("Completion date cannot be before training was assigned.");
-  const { error } = await supabase.from("volunteer_training_records").update({
+  const { data: updated, error } = await supabase.from("volunteer_training_records").update({
     status: input.data.status,
     due_on: input.data.dueOn || null,
     completed_on: completedOn,
     evidence_url: input.data.evidenceUrl || null,
     notes: input.data.notes,
     updated_at: new Date().toISOString(),
-  }).eq("id", input.data.id);
-  if (error) throw new Error("Training record could not be updated.");
+  }).eq("id", input.data.id).select("id").maybeSingle();
+  if (error || !updated) throw new Error("Training record could not be updated.");
   eventPrepPaths("/departments");
 }
 
@@ -247,8 +247,8 @@ export async function updateVolunteerUnitAssignment(formData: FormData) {
   const input = z.object({ id: z.string().uuid(), status: z.enum(["pending", "active", "ended"]), endsOn: z.union([z.iso.date(), z.literal("")]).default("") }).safeParse({ id: formData.get("id"), status: formData.get("status"), endsOn: formData.get("endsOn") ?? "" });
   if (!input.success) throw new Error("Choose a valid assignment status.");
   const { supabase } = await session();
-  const { error } = await supabase.from("volunteer_unit_assignments").update({ status: input.data.status, ends_on: input.data.status === "ended" ? input.data.endsOn || new Date().toISOString().slice(0, 10) : null, updated_at: new Date().toISOString() }).eq("id", input.data.id);
-  if (error) throw new Error("Volunteer unit assignment could not be updated.");
+  const { data: updated, error } = await supabase.from("volunteer_unit_assignments").update({ status: input.data.status, ends_on: input.data.status === "ended" ? input.data.endsOn || new Date().toISOString().slice(0, 10) : null, updated_at: new Date().toISOString() }).eq("id", input.data.id).select("id").maybeSingle();
+  if (error || !updated) throw new Error("Volunteer unit assignment could not be updated.");
   eventPrepPaths("/departments");
 }
 
@@ -284,8 +284,8 @@ export async function updateVolunteerAttendance(formData: FormData) {
   const { data: current } = await supabase.from("volunteer_shift_assignments").select("checked_in_at,checked_out_at").eq("id", input.data.id).maybeSingle();
   if (!current) throw new Error("Volunteer assignment is unavailable.");
   const now = new Date().toISOString();
-  const { error } = await supabase.from("volunteer_shift_assignments").update({ status: input.data.status, checked_in_at: input.data.status === "checked_in" ? current.checked_in_at ?? now : ["completed"].includes(input.data.status) ? current.checked_in_at ?? now : null, checked_out_at: input.data.status === "completed" ? now : null, updated_at: now }).eq("id", input.data.id);
-  if (error) throw new Error("Attendance could not be updated.");
+  const { data: updated, error } = await supabase.from("volunteer_shift_assignments").update({ status: input.data.status, checked_in_at: input.data.status === "checked_in" ? current.checked_in_at ?? now : ["completed"].includes(input.data.status) ? current.checked_in_at ?? now : null, checked_out_at: input.data.status === "completed" ? now : null, updated_at: now }).eq("id", input.data.id).select("id").maybeSingle();
+  if (error || !updated) throw new Error("Attendance could not be updated.");
   eventPrepPaths();
 }
 
@@ -304,8 +304,8 @@ export async function updateSponsor(formData: FormData) {
   const input = z.object({ id: z.string().uuid(), status: z.enum(["prospect", "contacted", "negotiating", "confirmed", "declined", "fulfilled"]) }).safeParse({ id: formData.get("id"), status: formData.get("status") });
   if (!input.success) throw new Error("Choose a valid sponsor status.");
   const { supabase } = await session();
-  const { error } = await supabase.from("sponsors").update({ status: input.data.status, updated_at: new Date().toISOString() }).eq("id", input.data.id);
-  if (error) throw new Error("Sponsor status could not be updated.");
+  const { data: updated, error } = await supabase.from("sponsors").update({ status: input.data.status, updated_at: new Date().toISOString() }).eq("id", input.data.id).select("id").maybeSingle();
+  if (error || !updated) throw new Error("Sponsor status could not be updated.");
   eventPrepPaths();
 }
 
@@ -324,7 +324,7 @@ export async function updateSponsorDeliverable(formData: FormData) {
   const input = z.object({ id: z.string().uuid(), status: z.enum(["planned", "in_progress", "delivered", "missed", "cancelled"]) }).safeParse({ id: formData.get("id"), status: formData.get("status") });
   if (!input.success) throw new Error("Choose a valid deliverable status.");
   const { supabase } = await session();
-  const { error } = await supabase.from("sponsor_deliverables").update({ status: input.data.status, completed_at: input.data.status === "delivered" ? new Date().toISOString() : null, updated_at: new Date().toISOString() }).eq("id", input.data.id);
-  if (error) throw new Error("Sponsor deliverable could not be updated.");
+  const { data: updated, error } = await supabase.from("sponsor_deliverables").update({ status: input.data.status, completed_at: input.data.status === "delivered" ? new Date().toISOString() : null, updated_at: new Date().toISOString() }).eq("id", input.data.id).select("id").maybeSingle();
+  if (error || !updated) throw new Error("Sponsor deliverable could not be updated.");
   eventPrepPaths();
 }
